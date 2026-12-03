@@ -1,0 +1,241 @@
+export const serviceCategories = [
+  {
+    id: 'ride',
+    label: 'Ride',
+    shortLabel: 'Passenger rides',
+    description: 'Get there comfortably, on your schedule.',
+    icon: 'ride',
+    badge: '2-wheeler to SUV',
+  },
+  {
+    id: 'city-logistics',
+    label: 'In-city logistics',
+    shortLabel: 'Within Delhi NCR',
+    description: 'Send parcels, stock and bulky goods across town.',
+    icon: 'city-logistics',
+    badge: 'Same-city delivery',
+  },
+  {
+    id: 'outstation',
+    label: 'Outstation',
+    shortLabel: 'Between cities',
+    description: 'Plan an intercity trip with a vehicle that fits.',
+    icon: 'outstation',
+    badge: 'Date & time booking',
+  },
+  {
+    id: 'outstation-logistics',
+    label: 'Outstation logistics',
+    shortLabel: 'Intercity freight',
+    description: 'Move commercial loads beyond city limits.',
+    icon: 'freight',
+    badge: 'Long-haul transport',
+  },
+];
+
+export const fleetByCategory = {
+  ride: [
+    {
+      id: 'bike',
+      name: 'Bike',
+      subtitle: 'Quick solo rides',
+      capacity: '1 passenger',
+      eta: '2-4 min',
+      priceLabel: 'Best for short trips',
+      emoji: '🏍️',
+      accent: 'violet',
+    },
+    {
+      id: 'e-rickshaw',
+      name: 'E-rickshaw',
+      subtitle: 'Easy neighbourhood rides',
+      capacity: 'Up to 3 passengers',
+      eta: '4-7 min',
+      priceLabel: 'Budget friendly',
+      emoji: '🛺',
+      accent: 'mint',
+    },
+    {
+      id: 'auto',
+      name: 'Auto',
+      subtitle: 'Everyday city travel',
+      capacity: 'Up to 3 passengers',
+      eta: '3-6 min',
+      priceLabel: 'Everyday choice',
+      emoji: '🛺',
+      accent: 'amber',
+    },
+    {
+      id: 'economy',
+      name: 'Economy',
+      subtitle: 'Reliable everyday car',
+      capacity: 'Up to 4 passengers',
+      eta: '5-8 min',
+      priceLabel: 'Smart value',
+      emoji: '🚗',
+      accent: 'blue',
+    },
+    {
+      id: 'prime',
+      name: 'Prime',
+      subtitle: 'Extra comfort, every mile',
+      capacity: 'Up to 4 passengers',
+      eta: '6-9 min',
+      priceLabel: 'Premium comfort',
+      emoji: '🚙',
+      accent: 'violet',
+    },
+    {
+      id: 'suv',
+      name: 'SUV',
+      subtitle: 'Room for your whole crew',
+      capacity: 'Up to 6 passengers',
+      eta: '8-12 min',
+      priceLabel: 'More room to ride',
+      emoji: '🚘',
+      accent: 'slate',
+    },
+  ],
+  'city-logistics': [
+    {
+      id: 'bike-carrier',
+      name: 'Bike carrier',
+      subtitle: 'Documents and small parcels',
+      capacity: 'Up to 20 kg',
+      eta: '2-5 min',
+      priceLabel: 'Fastest dispatch',
+      emoji: '🛵',
+      accent: 'violet',
+    },
+    {
+      id: 'cargo-e-rickshaw',
+      name: 'E-rickshaw',
+      subtitle: 'Local light-load delivery',
+      capacity: 'Up to 250 kg',
+      eta: '5-8 min',
+      priceLabel: 'Electric fleet',
+      emoji: '🛺',
+      accent: 'mint',
+    },
+    {
+      id: 'cargo-auto',
+      name: 'Auto',
+      subtitle: 'Compact shop-to-shop loads',
+      capacity: 'Up to 350 kg',
+      eta: '5-9 min',
+      priceLabel: 'City friendly',
+      emoji: '🛺',
+      accent: 'amber',
+    },
+    {
+      id: 'tempo',
+      name: 'Tempo',
+      subtitle: 'For a bigger daily load',
+      capacity: 'Up to 750 kg',
+      eta: '10-15 min',
+      priceLabel: 'Flexible cargo space',
+      emoji: '🚚',
+      accent: 'blue',
+    },
+    {
+      id: 'ace',
+      name: 'Mini truck (ACE)',
+      subtitle: 'Small business deliveries',
+      capacity: 'Up to 1.2 tonnes',
+      eta: '12-18 min',
+      priceLabel: 'Compact truck',
+      emoji: '🛻',
+      accent: 'violet',
+    },
+    {
+      id: 'city-truck',
+      name: 'Truck',
+      subtitle: 'Heavy and bulky goods',
+      capacity: '1.5 tonnes+',
+      eta: '20-30 min',
+      priceLabel: 'Heavy-duty option',
+      emoji: '🚛',
+      accent: 'slate',
+    },
+  ],
+  outstation: [
+    {
+      id: 'outstation-prime',
+      name: 'Prime',
+      subtitle: 'Comfortable intercity travel',
+      capacity: 'Up to 4 passengers',
+      eta: 'Scheduled pickup',
+      priceLabel: 'Per-trip estimate',
+      emoji: '🚙',
+      accent: 'violet',
+    },
+    {
+      id: 'outstation-suv',
+      name: 'SUV',
+      subtitle: 'Extra room for longer trips',
+      capacity: 'Up to 6 passengers',
+      eta: 'Scheduled pickup',
+      priceLabel: 'Per-trip estimate',
+      emoji: '🚘',
+      accent: 'blue',
+    },
+    {
+      id: 'force-traveller',
+      name: 'Force Traveller',
+      subtitle: 'Group travel made easier',
+      capacity: '9-17 passengers',
+      eta: 'Scheduled pickup',
+      priceLabel: 'Group trip estimate',
+      emoji: '🚐',
+      accent: 'mint',
+    },
+  ],
+  'outstation-logistics': [
+    {
+      id: 'outstation-ace',
+      name: 'Mini truck (ACE)',
+      subtitle: 'Small commercial consignments',
+      capacity: 'Up to 1.2 tonnes',
+      eta: 'Scheduled dispatch',
+      priceLabel: 'Route-based quote',
+      emoji: '🛻',
+      accent: 'violet',
+    },
+    {
+      id: 'outstation-truck',
+      name: 'Truck',
+      subtitle: 'Heavy intercity freight',
+      capacity: '1.5 tonnes+',
+      eta: 'Scheduled dispatch',
+      priceLabel: 'Route-based quote',
+      emoji: '🚛',
+      accent: 'blue',
+    },
+    {
+      id: 'carrier',
+      name: 'Carrier',
+      subtitle: 'Long goods and special loads',
+      capacity: 'Fleet capacity varies',
+      eta: 'Scheduled dispatch',
+      priceLabel: 'Route-based quote',
+      emoji: '🚚',
+      accent: 'mint',
+    },
+  ],
+};
+
+export function getVehicles(categoryId) {
+  const vehicles = fleetByCategory[categoryId];
+  if (!vehicles) {
+    throw new Error(`Unknown Portex service category: ${categoryId}`);
+  }
+  return vehicles;
+}
+
+export function getInitialVehicle(categoryId) {
+  const vehicle = getVehicles(categoryId)[0];
+  if (!vehicle) {
+    throw new Error(`No vehicles configured for Portex service category: ${categoryId}`);
+  }
+  return vehicle;
+}

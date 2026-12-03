@@ -1,0 +1,28 @@
+import { Controller, Post, Body, Get, Query } from '@nestjs/common';
+import { AuthService, RequestOtpDto, VerifyOtpDto } from './auth.service';
+
+@Controller('auth')
+export class AuthController {
+  constructor(private readonly authService: AuthService) {}
+
+  @Post('otp/request')
+  requestOtp(@Body() dto: RequestOtpDto) {
+    return this.authService.requestOtp(dto);
+  }
+
+  @Post('otp/verify')
+  verifyOtp(@Body() dto: VerifyOtpDto) {
+    return this.authService.verifyOtp(dto);
+  }
+
+  @Post('google')
+  googleLogin(@Body('idToken') idToken: string) {
+    return this.authService.googleLogin(idToken);
+  }
+
+  @Get('me')
+  getMe(@Query('userId') userId: string) {
+    return this.authService.getMe(userId);
+  }
+}
+

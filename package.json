@@ -1,0 +1,25 @@
+{
+  "name": "portex-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PORTEX - Customer, driver, and dispatch apps for freight booking",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev --workspace=@portex/api\" \"npm run dev --workspace=@portex/web\" \"npm run dev --workspace=@portex/admin\"",
+    "build": "npm run build --workspaces",
+    "dev:api": "npm run dev --workspace=@portex/api",
+    "dev:web": "npm run dev --workspace=@portex/web",
+    "dev:admin": "npm run dev --workspace=@portex/admin",
+    "cap:build": "npm run cap:build --workspace=@portex/web",
+    "cap:sync": "npm run cap:sync --workspace=@portex/web",
+    "cap:open": "npm run cap:open --workspace=@portex/web",
+    "db:migrate": "npm run prisma:migrate --workspace=@portex/api",
+    "db:seed": "npm run prisma:seed --workspace=@portex/api"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  }
+}

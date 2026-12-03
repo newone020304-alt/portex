@@ -1,0 +1,132 @@
+import * as assert from 'assert';
+import { DataStore, BookingStatus, VehicleType, AssignmentStatus, PaymentMode } from '../src/database/data-store';
+import { LocationsService } from '../src/modules/locations/locations.service';
+import { PricingService } from '../src/modules/pricing/pricing.service';
+import { DispatchService } from '../src/modules/dispatch/dispatch.service';
+import { BookingsService } from '../src/modules/bookings/bookings.service';
+import { SettlementsService } from '../src/modules/settlements/settlements.service';
+import { TrackingGateway } from '../src/modules/tracking/tracking.gateway';
+
+async function runTestSuite() {
+  console.log('🧪 Starting PORTEX Delhi NCR Core Domain Test Suite...\n');
+
+  const store = DataStore.getInstance();
+  const locationsService = new LocationsService();
+  const pricingService = new PricingService(locationsService);
+  const trackingGateway = new TrackingGateway();
+  const dispatchService = new DispatchService(trackingGateway, locationsService);
+  const settlementsService = new SettlementsService();
+  const bookingsService = new BookingsService(
+    pricingService,
+    dispatchService,
+    trackingGateway,
+    settlementsService,
+  );
+
+  // -------------------------------------------------------------
+  // Test 1: Pricing Engine Verification for All 6 Vehicle Classes in Delhi
+  // -------------------------------------------------------------
+  console.log('▶ Test 1: Verifying User-Specified Fare Rules for 6 Delhi Vehicle Classes');
+  
+  // 1. Two-Wheeler (up to 20kg): Base starts at ₹60, min ~₹48
+  const twRule = store.pricingRules.find((r) => r.vehicleType === VehicleType.TWO_WHEELER);
+  assert(twRule && twRule.baseFare === 60 && twRule.minFare === 48, '2W rule matches specs');
+  const twBreakdown = pricingService.calculateFare(2, twRule);
+  console.log('  ✔ Two-Wheeler: Base ₹60, Min ₹48, Total for 2km: ₹' + twBreakdown.total);
+
+  // 2. Three-Wheeler (500kg): Base starts around ₹170
+  const thwRule = store.pricingRules.find((r) => r.vehicleType === VehicleType.THREE_WHEELER);
+  assert(thwRule && thwRule.baseFare === 170, '3W rule matches specs');
+  console.log('  ✔ Three-Wheeler (500kg): Base ₹170, Total: ₹' + pricingService.calculateFare(2.5, thwRule).total);
+
+  // 3. Three-Wheeler Electric (750kg): Base starts around ₹350
+  const thwEvRule = store.pricingRules.find((r) => r.vehicleType === VehicleType.THREE_WHEELER_ELECTRIC);
+  assert(thwEvRule && thwEvRule.baseFare === 350, '3W Electric rule matches specs');
+  console.log('  ✔ Three-Wheeler Electric (750kg): Base ₹350, Total: ₹' + pricingService.calculateFare(3, thwEvRule).total);
+
+  // 4. Tata Ace / Mini Truck (750kg): Base starts around ₹260
+  const aceRule = store.pricingRules.find((r) => r.vehicleType === VehicleType.TATA_ACE);
+  assert(aceRule && aceRule.baseFare === 260, 'Tata Ace rule matches specs');
+  console.log('  ✔ Tata Ace (750kg): Base ₹260, Total: ₹' + pricingService.calculateFare(3, aceRule).total);
+
+  // 5. Pickup 8ft (1250kg): Base starts around ₹310
+  const pickupRule = store.pricingRules.find((r) => r.vehicleType === VehicleType.PICKUP_8FT);
+  assert(pickupRule && pickupRule.baseFare === 310, 'Pickup 8ft rule matches specs');
+  console.log('  ✔ Pickup 8ft (1250kg): Base ₹310, Total: ₹' + pricingService.calculateFare(3, pickupRule).total);
+
+  // 6. Tata 407 (2500kg): Base starts around ₹590
+  const t407Rule = store.pricingRules.find((r) => r.vehicleType === VehicleType.TATA_407);
+  assert(t407Rule && t407Rule.baseFare === 590, 'Tata 407 rule matches specs');
+  console.log('  ✔ Tata 407 (2500kg): Base ₹590, Total: ₹' + pricingService.calculateFare(4, t407Rule).total);
+
+  // -------------------------------------------------------------
+  // Test 2: Delhi Multi-Vehicle Quote Generation
+  // -------------------------------------------------------------
+  console.log('\n▶ Test 2: Delhi Route Quote Generation (CP to Nehru Place)');
+  const quotesRes = pricingService.generateQuotes({
+    pickupAddress: 'Connaught Place, New Delhi',
+    dropAddress: 'Nehru Place IT Hub, New Delhi',
+    pickupLat: 28.6315,
+    pickupLng: 77.2167,
+    dropLat: 28.5494,
+    dropLng: 77.2533,
+  });
+
+  assert.strictEqual(quotesRes.quotes.length, 6, 'Should generate quotes for all 6 vehicle categories');
+  console.log(`  ✔ Successfully generated 6 vehicle quotes across Delhi route (~${quotesRes.quotes[0].distanceKm} km)`);
+
+  // -------------------------------------------------------------
+  // Test 3: Booking State Machine in Delhi
+  // -------------------------------------------------------------
+  console.log('\n▶ Test 3: Delhi Booking Creation & Status Stepper');
+  const aceQuote = quotesRes.quotes.find((q: any) => q.vehicleType === VehicleType.TATA_ACE);
+  const booking = await bookingsService.createBooking({
+    quoteId: aceQuote.quoteId,
+    goodsDescription: 'Electronics & Commercial Boxes',
+    goodsWeightKg: 450,
+    paymentMode: PaymentMode.COD,
+  });
+
+  assert(booking.id, 'Booking created');
+  assert.strictEqual(booking.status, BookingStatus.SEARCHING_DRIVER);
+  console.log(`  ✔ Created Delhi Booking #${booking.bookingNumber} for ${booking.vehicleType}`);
+
+  // Test Driver Offer & Atomic Acceptance
+  const assignmentId = 'delhi-assign-' + Date.now();
+  const delhiDriver = store.driverProfiles[0]; // Ramesh Kumar (Tata Ace, DL-01-AB-1234)
+  store.assignments.set(assignmentId, {
+    id: assignmentId,
+    bookingId: booking.id,
+    driverId: delhiDriver.id,
+    vehicleId: store.vehicles[0].id,
+    status: AssignmentStatus.OFFERED,
+    attemptNumber: 1,
+    offeredAt: new Date(),
+    expiresAt: new Date(Date.now() + 20000),
+  });
+
+  const acceptRes = await dispatchService.acceptOffer(assignmentId, delhiDriver.id);
+  assert.strictEqual(acceptRes.success, true);
+  assert.strictEqual(booking.status, BookingStatus.ASSIGNED);
+  console.log(`  ✔ Driver ${delhiDriver.id} accepted booking atomically`);
+
+  // Progress trip
+  bookingsService.updateBookingStatus(booking.id, BookingStatus.DRIVER_ARRIVING);
+  bookingsService.updateBookingStatus(booking.id, BookingStatus.PICKED_UP, undefined, booking.pickupOtp);
+  bookingsService.updateBookingStatus(booking.id, BookingStatus.IN_TRANSIT);
+  bookingsService.updateBookingStatus(booking.id, BookingStatus.DELIVERED, undefined, booking.deliveryOtp);
+  bookingsService.updateBookingStatus(booking.id, BookingStatus.COMPLETED);
+
+  const completedBooking = booking as any;
+  assert(completedBooking.invoice, 'GST Invoice created');
+  console.log(`  ✔ Trip completed. GST Invoice: #${completedBooking.invoice.invoiceNumber}`);
+
+  console.log('\n======================================================');
+  console.log('🎉 ALL DELHI NCR PLATFORM TESTS PASSED WITH 100% SUCCESS!');
+  console.log('======================================================\n');
+}
+
+runTestSuite().catch((err) => {
+  console.error('❌ Test failed:', err);
+  process.exit(1);
+});

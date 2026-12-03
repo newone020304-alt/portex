@@ -1,0 +1,9 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer components {
+  .tap-scale {
+    @apply transition-transform duration-150 active:scale-95 cursor-pointer;
+  }
+}
