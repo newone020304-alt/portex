@@ -233,17 +233,17 @@ export default function InteractiveMap({
       if (coordinates.length === 0) {
         coordinates = sPoint
           ? [
-              [pLng, pLat],
-              [sPoint.lng, sPoint.lat],
-              [dLng, dLat],
-            ]
+            [pLng, pLat],
+            [sPoint.lng, sPoint.lat],
+            [dLng, dLat],
+          ]
           : [
-              [pLng, pLat],
-              [dLng, dLat],
-            ];
+            [pLng, pLat],
+            [dLng, dLat],
+          ];
         const straightLineKm = sPoint
           ? calculateHaversineDistance(pLat, pLng, sPoint.lat, sPoint.lng) +
-            calculateHaversineDistance(sPoint.lat, sPoint.lng, dLat, dLng)
+          calculateHaversineDistance(sPoint.lat, sPoint.lng, dLat, dLng)
           : calculateHaversineDistance(pLat, pLng, dLat, dLng);
         roadDistKm = Math.round(straightLineKm * 1.38 * 10) / 10;
         roadDurMin = Math.max(1, Math.round(roadDistKm * 2.8));

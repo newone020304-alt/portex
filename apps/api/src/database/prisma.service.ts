@@ -5,31 +5,40 @@ import { PrismaClient } from '../../generated/prisma/client';
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
+  private readonly hasDatabaseUrl: boolean;
   public isConnected = false;
 
   constructor() {
-    const connectionString = process.env.DATABASE_URL;
-    if (!connectionString) {
-      throw new Error('DATABASE_URL is required to initialize Prisma.');
-    }
+    const connectionString = process.env.DATABASE_URL?.trim();
     super({
-      adapter: new PrismaPg({ connectionString }),
+      adapter: new PrismaPg({
+        connectionString: connectionString || 'postgresql://localhost:5432/portex',
+      }),
       log: ['warn', 'error'],
     });
+    this.hasDatabaseUrl = Boolean(connectionString);
   }
 
   async onModuleInit() {
+    if (!this.hasDatabaseUrl) {
+      this.isConnected = false;
+      this.logger.warn(
+        'DATABASE_URL not set. Running with persistent in-memory DataStore.',
+      );
+      return;
+    }
+
     try {
       await this.$connect();
       this.isConnected = true;
       this.logger.log('Successfully connected to PostgreSQL via Prisma');
     } catch {
       this.isConnected = false;
-      if (process.env.NODE_ENV === 'production') {
+      if (process.env.REQUIRE_DATABASE === 'true') {
         throw new Error('Prisma Postgres connection failed during API startup.');
       }
       this.logger.warn(
-        'Prisma Postgres is unavailable. Local development may continue with the in-memory data store.',
+        'Prisma Postgres is unavailable. Continuing with in-memory DataStore.',
       );
     }
   }
@@ -40,4 +49,3 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     }
   }
 }
-
