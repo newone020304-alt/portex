@@ -13,7 +13,7 @@ async function bootstrap() {
     process.env.NODE_ENV === 'production' &&
     (!process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN)
   ) {
-    throw new Error('Upstash Redis credentials are required in production.');
+    logger.warn('Upstash Redis credentials not configured; using in-memory rate limiting.');
   }
 
   // Protect write-heavy endpoints while avoiding Redis command usage for normal reads.
