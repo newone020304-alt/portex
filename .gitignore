@@ -8,6 +8,7 @@ apps/api/data/
 .next/
 out/
 coverage/
+*.tsbuildinfo
 .codex/
 .idea/
 *.jks
@@ -19,3 +20,9 @@ apps/web/android/.gradle/
 apps/web/android/build/
 apps/web/android/app/build/
 apps/web/android/app/release/
+apps/driver/android/keystore.properties
+apps/driver/android/.gradle/
+apps/driver/android/build/
+apps/driver/android/app/build/
+apps/driver/android/app/release/
+apps/driver/android/app/src/main/assets/public/

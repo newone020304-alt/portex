@@ -5,10 +5,17 @@
   "scripts": {
     "dev": "next dev -p 3002",
     "build": "next build",
+    "build:export": "node -e \"require('child_process').execSync('npx next build', { stdio: 'inherit', env: { ...process.env, NEXT_EXPORT: 'true' } })\"",
+    "cap:build": "npm run build:export && cap sync android",
+    "cap:sync": "cap sync android",
+    "cap:open": "cap open android",
     "start": "next start -p 3002",
     "lint": "next lint"
   },
   "dependencies": {
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/cli": "^8.6.2",
+    "@capacitor/core": "^8.6.2",
     "canvas-confetti": "^1.9.2",
     "lucide-react": "^0.395.0",
     "mapbox-gl": "^3.37.0",

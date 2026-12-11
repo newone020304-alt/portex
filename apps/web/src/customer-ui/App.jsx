@@ -1538,7 +1538,13 @@ export default function App() {
             setActiveTarget={setActiveTarget}
             onSelectLocation={updateLocation}
             onRouteCalculated={(distanceKm, durationMin, isApproximate) =>
-              setRouteMetrics({ distanceKm, durationMin, isApproximate })
+              setRouteMetrics((prev) =>
+                prev.distanceKm === distanceKm &&
+                prev.durationMin === durationMin &&
+                prev.isApproximate === isApproximate
+                  ? prev
+                  : { distanceKm, durationMin, isApproximate },
+              )
             }
             distanceKm={routeMetrics.distanceKm}
             durationMin={routeMetrics.durationMin}

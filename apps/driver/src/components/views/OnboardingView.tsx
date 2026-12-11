@@ -18,11 +18,12 @@ import {
   DELHI_VEHICLE_TYPES,
   SERVICE_CATEGORIES,
 } from '@/config/services';
-import { driverService, type RegisterDriverPayload, type DriverAuthResponse } from '@/services/driverService';
+import { type RegisterDriverPayload, type DriverAuthResponse } from '@/services/driverService';
 import type { ServiceCategoryId } from '@/types/driver';
 
 interface OnboardingViewProps {
   onRegister: (payload: RegisterDriverPayload) => Promise<unknown>;
+  onSignIn: (identifier: string) => Promise<DriverAuthResponse>;
   onSignInGoogle: (idToken: string) => Promise<DriverAuthResponse>;
 }
 
@@ -35,6 +36,7 @@ const CATEGORY_ICONS: Record<ServiceCategoryId, typeof Car> = {
 
 export function OnboardingView({
   onRegister,
+  onSignIn,
   onSignInGoogle,
 }: OnboardingViewProps) {
   const [mode, setMode] = useState<'register' | 'signin'>('register');
@@ -108,11 +110,14 @@ export function OnboardingView({
 
   const handleSelectCategory = (catId: ServiceCategoryId) => {
     setSelectedCategory(catId);
-    const firstMatch = DELHI_VEHICLE_TYPES.find((v) =>
+    const nextVehicles = DELHI_VEHICLE_TYPES.filter((v) =>
       v.serviceTags.includes(catId),
     );
-    if (firstMatch && !firstMatch.serviceTags.includes(selectedCategory)) {
-      setFormData((prev) => ({ ...prev, vehicleType: firstMatch.type }));
+    const currentStillEligible = nextVehicles.some(
+      (v) => v.type === formData.vehicleType,
+    );
+    if (!currentStillEligible && nextVehicles[0]) {
+      setFormData((prev) => ({ ...prev, vehicleType: nextVehicles[0].type }));
     }
   };
 
@@ -121,12 +126,23 @@ export function OnboardingView({
     setError('');
 
     if (mode === 'signin') {
-      setError('Use the Google button above to sign in to your registered driver account.');
-      return;
-    }
-
-    if (!googleToken) {
-      setError('Verify your Google account before submitting driver details.');
+      const identifier = formData.phone.trim();
+      if (!identifier) {
+        setError('Enter your registered mobile number, email, or Driver ID.');
+        return;
+      }
+      setIsSubmitting(true);
+      try {
+        await onSignIn(identifier);
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to sign in. Check your mobile number, email, or Driver ID.',
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
       return;
     }
 
@@ -164,7 +180,7 @@ export function OnboardingView({
         vehicleModel:
           formData.vehicleModel.trim() || formData.vehicleType.replace(/_/g, ' '),
         registrationNumber: formData.registrationNumber.trim().toUpperCase(),
-        idToken: googleToken,
+        ...(googleToken ? { idToken: googleToken } : {}),
       });
     } catch (err) {
       setError(
@@ -250,12 +266,14 @@ export function OnboardingView({
           </button>
         </div>
 
-        <section className="rounded-xl border border-outline-variant/40 bg-surface-container-lowest p-4 shadow-sm flex flex-col items-center gap-2">
-          <div ref={setGoogleButton} />
-          <p className="text-[12px] text-on-surface-variant text-center">
-            {googleStatus || (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ? 'Verify your account with Google to sign in or register.' : 'Google sign-in is not configured for this build.')}
-          </p>
-        </section>
+        {process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ? (
+          <section className="rounded-xl border border-outline-variant/40 bg-surface-container-lowest p-4 shadow-sm flex flex-col items-center gap-2">
+            <div ref={setGoogleButton} />
+            <p className="text-[12px] text-on-surface-variant text-center">
+              {googleStatus || 'Optional: Continue with Google to prefill details or sign in faster.'}
+            </p>
+          </section>
+        ) : null}
 
         {/* 4. Driver & Vehicle Details Card */}
         <form
@@ -294,7 +312,7 @@ export function OnboardingView({
 
           <div className="flex flex-col gap-1.5">
             <label className="text-[12px] font-medium text-on-surface" htmlFor="driver-phone">
-              Mobile Number / Driver ID
+              {mode === 'signin' ? 'Mobile Number, Email, or Driver ID' : 'Mobile Number'}
             </label>
             <div className="relative flex items-center">
               <Phone className="w-[18px] h-[18px] absolute left-3.5 text-on-surface-variant pointer-events-none" />
@@ -303,7 +321,7 @@ export function OnboardingView({
                 type="text"
                 value={formData.phone}
                 onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                placeholder="+91 98117 97407"
+                placeholder={mode === 'signin' ? '+91 98117 97407 or rajesh@portex.in' : '+91 98117 97407'}
                 className="w-full h-12 pl-10 pr-3.5 rounded-xl bg-surface-container-lowest border border-outline-variant text-[14px] text-on-surface placeholder:text-outline focus:border-primary-container focus:ring-1 focus:ring-primary-container outline-none transition-colors"
               />
             </div>
@@ -448,7 +466,7 @@ export function OnboardingView({
             </>
           ) : (
             <div className="rounded-lg bg-surface-container-low p-3 text-[13px] text-on-surface-variant">
-              Sign in with the Google account linked to your driver profile. Driver accounts are never listed publicly.
+              Sign in with your registered mobile number, email, or Driver ID{process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ? ', or use the optional Google button above' : ''}.
             </div>
           )}
 
@@ -463,7 +481,7 @@ export function OnboardingView({
                 ? 'Connecting…'
                 : mode === 'signin'
                   ? 'Sign In →'
-                  : 'Continue & Verify →'}
+                  : 'Register & Continue →'}
             </span>
           </button>
         </form>

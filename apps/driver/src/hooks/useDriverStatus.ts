@@ -151,6 +151,17 @@ export function useDriverStatus() {
     return auth;
   }, []);
 
+  const signInWithIdentifier = useCallback(async (identifier: string) => {
+    setStatusError('');
+    const auth = await driverService.signInWithIdentifier(identifier);
+    if (auth.registrationRequired || !auth.driver || !auth.accessToken) return auth;
+    window.localStorage.setItem(TOKEN_KEY, auth.accessToken);
+    const profile = auth.driver;
+    setDriver(profile);
+    writeCachedSession(profile);
+    return auth;
+  }, []);
+
   const registerNewDriver = useCallback(async (payload: RegisterDriverPayload) => {
     setStatusError('');
     const created = await driverService.register(payload);
@@ -265,6 +276,7 @@ export function useDriverStatus() {
     setStatusError,
     refreshProfile,
     signInWithGoogle,
+    signInWithIdentifier,
     registerNewDriver,
     toggleOnline,
     updateDriverCoords,

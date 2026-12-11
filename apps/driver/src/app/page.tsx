@@ -68,6 +68,7 @@ export default function DriverPortalPage() {
     statusError,
     refreshProfile,
     signInWithGoogle,
+    signInWithIdentifier,
     registerNewDriver,
     toggleOnline,
     updateDriverCoords,
@@ -117,6 +118,7 @@ export default function DriverPortalPage() {
     return (
       <OnboardingView
         onRegister={registerNewDriver}
+        onSignIn={signInWithIdentifier}
         onSignInGoogle={signInWithGoogle}
       />
     );

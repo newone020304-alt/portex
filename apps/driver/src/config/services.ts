@@ -124,6 +124,15 @@ export const DELHI_VEHICLE_TYPES: VehicleOption[] = [
     serviceTags: ['in-city-logistics', 'outstation-logistics'],
   },
   {
+    type: 'CANTER_14FT',
+    name: 'Canter 14ft (Long Haul)',
+    capacity: 'Up to 3,500 kg',
+    baseFare: '₹1,120',
+    desc: 'Full-truckload intercity carrier for heavy cargo',
+    defaultModel: 'Eicher Pro 14ft',
+    serviceTags: ['outstation-logistics'],
+  },
+  {
     type: 'RIDE_BIKE',
     name: 'Passenger Bike',
     capacity: '1 passenger',
@@ -133,12 +142,30 @@ export const DELHI_VEHICLE_TYPES: VehicleOption[] = [
     serviceTags: ['ride'],
   },
   {
+    type: 'RIDE_ERICKSHAW',
+    name: 'Passenger E-Rickshaw',
+    capacity: 'Up to 3 passengers',
+    baseFare: '₹30',
+    desc: 'Neighbourhood passenger rides & last-mile metro hops',
+    defaultModel: 'Mayuri / Yatri E-Rickshaw',
+    serviceTags: ['ride'],
+  },
+  {
     type: 'RIDE_AUTO',
     name: 'Passenger Auto',
     capacity: 'Up to 3 passengers',
     baseFare: '₹35',
     desc: 'Everyday intra-city passenger auto rides',
     defaultModel: 'Bajaj RE Compact',
+    serviceTags: ['ride'],
+  },
+  {
+    type: 'RIDE_ECONOMY',
+    name: 'Economy Hatchback',
+    capacity: 'Up to 4 passengers',
+    baseFare: '₹65',
+    desc: 'AC hatchback for everyday city passenger rides',
+    defaultModel: 'Maruti WagonR / Swift',
     serviceTags: ['ride'],
   },
   {
@@ -158,6 +185,15 @@ export const DELHI_VEHICLE_TYPES: VehicleOption[] = [
     desc: 'Spacious SUV for group city & outstation travel',
     defaultModel: 'Maruti Ertiga / Toyota Innova',
     serviceTags: ['ride', 'outstation'],
+  },
+  {
+    type: 'OUTSTATION_TRAVELLER',
+    name: 'Force Traveller',
+    capacity: '9–17 passengers',
+    baseFare: '₹1,450',
+    desc: 'Group highway & intercity passenger travel',
+    defaultModel: 'Force Tempo Traveller 12-Seater',
+    serviceTags: ['outstation'],
   },
 ];
 

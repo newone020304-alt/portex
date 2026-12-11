@@ -6,7 +6,10 @@ export async function fetchJson<T = any>(
   options: RequestInit = {},
 ): Promise<T> {
   const sessionToken = typeof window === 'undefined' ? null : window.localStorage.getItem('portex_driver_access_token');
-  const isPublicAuth = endpoint === '/auth/google/driver' || endpoint === '/drivers/register';
+  const isPublicAuth =
+    endpoint === '/auth/google/driver' ||
+    endpoint === '/auth/driver/login' ||
+    endpoint === '/drivers/register';
   const res = await fetch(`${API_BASE}${endpoint}`, {
     ...options,
     headers: {

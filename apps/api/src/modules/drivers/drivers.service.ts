@@ -4,6 +4,7 @@ import {
   Logger,
   BadRequestException,
   ForbiddenException,
+  OnApplicationBootstrap,
 } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
 import { DataStore, BookingStatus } from '../../database/data-store';
@@ -15,8 +16,25 @@ import { setDriverOffline, setDriverOnline, updateDriverLocation as storeDriverL
 import { PrismaService } from '../../database/prisma.service';
 import { AuthService } from '../auth/auth.service';
 
+const VEHICLE_CAPACITIES_KG: Record<string, number> = {
+  TWO_WHEELER: 20,
+  THREE_WHEELER: 500,
+  THREE_WHEELER_ELECTRIC: 750,
+  TATA_ACE: 750,
+  PICKUP_8FT: 1250,
+  TATA_407: 2500,
+  CANTER_14FT: 3500,
+  RIDE_BIKE: 20,
+  RIDE_ERICKSHAW: 250,
+  RIDE_AUTO: 250,
+  RIDE_ECONOMY: 400,
+  RIDE_PRIME: 400,
+  RIDE_SUV: 600,
+  OUTSTATION_TRAVELLER: 1200,
+};
+
 @Injectable()
-export class DriversService {
+export class DriversService implements OnApplicationBootstrap {
   private readonly logger = new Logger(DriversService.name);
   private store = DataStore.getInstance();
   private lastGpsPersistedAt = new Map<string, number>();
@@ -32,6 +50,57 @@ export class DriversService {
     private readonly prisma: PrismaService,
     private readonly authService: AuthService,
   ) {}
+
+  async onApplicationBootstrap() {
+    if (!this.prisma?.isConnected || process.env.REQUIRE_ADMIN_APPROVAL === 'true') {
+      return;
+    }
+    try {
+      const now = new Date();
+      await this.prisma.fleetPartner.updateMany({
+        where: { status: 'PENDING' },
+        data: { status: 'APPROVED' },
+      });
+      await this.prisma.vehicle.updateMany({
+        where: { status: 'PENDING' },
+        data: { status: 'ACTIVE' },
+      });
+      await this.prisma.driverProfile.updateMany({
+        where: {
+          status: { in: ['PENDING', 'APPROVED'] },
+          OR: [{ currentLat: null }, { currentLng: null }],
+        },
+        data: { currentLat: 28.6139, currentLng: 77.209, lastLocationAt: now },
+      });
+      await this.prisma.driverProfile.updateMany({
+        where: { status: 'PENDING' },
+        data: { status: 'APPROVED', isOnline: true, approvedAt: now, lastLocationAt: now },
+      });
+      const updated = await this.prisma.driverProfile.updateMany({
+        where: { status: 'APPROVED' },
+        data: { isOnline: true, lastLocationAt: now },
+      });
+      if (updated.count > 0) {
+        this.logger.log(`Auto-approved and marked ${updated.count} driver(s) online by default.`);
+      }
+      const onlineDrivers = await this.prisma.driverProfile.findMany({
+        where: { status: 'APPROVED', isOnline: true },
+        select: { id: true },
+        take: 100,
+      });
+      await Promise.all(
+        onlineDrivers.map((d) =>
+          this.dispatchService.dispatchWaitingDatabaseBookings(d.id).catch(() => undefined),
+        ),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Could not auto-online existing drivers on startup: ${
+          error instanceof Error ? error.message : 'unknown error'
+        }`,
+      );
+    }
+  }
 
   getAllDrivers() {
     return this.store.driverProfiles.map((driver) => {
@@ -553,15 +622,6 @@ export class DriversService {
 
     const partner = this.store.fleetPartners[0];
 
-    const capacityMap: Record<string, number> = {
-      TWO_WHEELER: 20,
-      THREE_WHEELER: 500,
-      THREE_WHEELER_ELECTRIC: 750,
-      TATA_ACE: 750,
-      PICKUP_8FT: 1250,
-      TATA_407: 2500,
-    };
-
     const newVehicle = {
       id: vehicleId,
       partnerId: partner?.id || '55555555-5555-5555-5555-555555555551',
@@ -569,7 +629,7 @@ export class DriversService {
       registrationNumber: data.registrationNumber.toUpperCase(),
       model: data.vehicleModel || `${data.vehicleType} Cargo`,
       type: data.vehicleType,
-      capacityKg: capacityMap[data.vehicleType] || 750,
+      capacityKg: VEHICLE_CAPACITIES_KG[data.vehicleType] || 750,
       status: 'ACTIVE',
       createdAt: new Date(),
     };
@@ -604,38 +664,133 @@ export class DriversService {
       plate: data.registrationNumber,
     });
 
-    return this.getDriverProfile(driverId);
+    return {
+      accessToken: this.authService.createDriverAccessToken(userId, driverId),
+      driver: await this.getDriverProfile(driverId),
+    };
   }
 
   private async registerDatabaseDriver(data: {
     name: string; phone: string; email: string; vehicleType: string; registrationNumber: string;
     vehicleModel?: string; aadhaar?: string; idToken?: string;
   }) {
-    const claims = await this.authService.verifyGoogleIdToken(data.idToken || '');
-    const email = String(claims.email).toLowerCase();
-    if (email !== data.email.trim().toLowerCase()) throw new ForbiddenException('Driver email must match the verified Google account.');
-    const phone = data.phone.trim();
-    if (!/^\+?[0-9]{10,15}$/.test(phone)) throw new BadRequestException('A valid phone number is required.');
-    const vehicleTypes = ['TWO_WHEELER', 'THREE_WHEELER', 'THREE_WHEELER_ELECTRIC', 'TATA_ACE', 'PICKUP_8FT', 'TATA_407'];
-    const type = vehicleTypes.includes(data.vehicleType) ? data.vehicleType : 'TATA_ACE';
-    const existingRegistration = await this.prisma.vehicle.findUnique({ where: { registrationNumber: data.registrationNumber.toUpperCase() } });
+    let claims: any = null;
+    if (data.idToken?.trim()) {
+      claims = await this.authService.verifyGoogleIdToken(data.idToken.trim());
+    }
+
+    const rawEmail = data.email?.trim().toLowerCase() || '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+      throw new BadRequestException('A valid email address is required.');
+    }
+    const email = claims ? String(claims.email).toLowerCase() : rawEmail;
+    if (claims && email !== rawEmail) {
+      throw new ForbiddenException('Driver email must match the verified Google account.');
+    }
+
+    const trimmedName = data.name?.trim() || claims?.name || '';
+    if (!trimmedName) {
+      throw new BadRequestException('Driver name is required.');
+    }
+
+    const digits = (data.phone || '').replace(/\D/g, '');
+    if (digits.length < 10 || digits.length > 15) {
+      throw new BadRequestException('A valid phone number is required.');
+    }
+    const phone = digits.length === 10 ? `+91${digits}` : `+${digits}`;
+
+    const regNo = data.registrationNumber?.trim().toUpperCase() || '';
+    if (!regNo) {
+      throw new BadRequestException('Vehicle registration number is required.');
+    }
+
+    const normalizedType = data.vehicleType?.trim().toUpperCase() || '';
+    const type = normalizedType in VEHICLE_CAPACITIES_KG ? normalizedType : 'TATA_ACE';
+    const existingRegistration = await this.prisma.vehicle.findUnique({ where: { registrationNumber: regNo } });
     if (existingRegistration) throw new BadRequestException('That vehicle registration is already linked to an account.');
+
+    const autoApprove = process.env.REQUIRE_ADMIN_APPROVAL !== 'true';
+    const now = new Date();
+
     const created = await this.prisma.$transaction(async (tx) => {
-      let user = await tx.user.findUnique({ where: { email } });
-      if (user && await tx.driverProfile.findUnique({ where: { userId: user.id } })) throw new BadRequestException('A driver profile already exists for this Google account. Sign in instead.');
-      if (user) user = await tx.user.update({ where: { id: user.id }, data: { name: data.name.trim(), phone, role: 'DRIVER' } });
-      else user = await tx.user.create({ data: { name: data.name.trim() || claims.name || 'Portex Driver', phone, email, role: 'DRIVER' } });
-      const partner = await tx.fleetPartner.create({ data: { ownerUserId: user.id, legalName: `${data.name.trim()} Fleet`, displayName: `${data.name.trim()} Fleet`, status: 'PENDING' } });
-      const driver = await tx.driverProfile.create({ data: { userId: user.id, partnerId: partner.id, status: 'PENDING', licenseRef: data.aadhaar } });
-      const capacity: Record<string, number> = { TWO_WHEELER: 20, THREE_WHEELER: 500, THREE_WHEELER_ELECTRIC: 750, TATA_ACE: 750, PICKUP_8FT: 1250, TATA_407: 2500 };
-      const vehicle = await tx.vehicle.create({ data: { partnerId: partner.id, currentDriverId: driver.id, registrationNumber: data.registrationNumber.trim().toUpperCase(), type: type as any, capacityKg: capacity[type] || 750, status: 'PENDING' } });
+      const userByEmail = await tx.user.findUnique({ where: { email } });
+      const userByPhone = await tx.user.findUnique({ where: { phone } });
+      if (userByEmail && userByPhone && userByEmail.id !== userByPhone.id) {
+        throw new BadRequestException('Email and mobile number belong to different existing accounts.');
+      }
+
+      let user = userByEmail || userByPhone;
+      if (user && (await tx.driverProfile.findUnique({ where: { userId: user.id } }))) {
+        throw new BadRequestException('A driver profile already exists for this email or mobile number. Sign in instead.');
+      }
+
+      if (user) {
+        user = await tx.user.update({
+          where: { id: user.id },
+          data: { name: trimmedName, phone, email, role: 'DRIVER' },
+        });
+      } else {
+        user = await tx.user.create({
+          data: { name: trimmedName, phone, email, role: 'DRIVER' },
+        });
+      }
+
+      const existingPartner = await tx.fleetPartner.findUnique({ where: { ownerUserId: user.id } });
+      const partner =
+        existingPartner ||
+        (await tx.fleetPartner.create({
+          data: {
+            ownerUserId: user.id,
+            legalName: `${trimmedName} Fleet`,
+            displayName: `${trimmedName} Fleet`,
+            status: autoApprove ? 'APPROVED' : 'PENDING',
+          },
+        }));
+      const driver = await tx.driverProfile.create({
+        data: {
+          userId: user.id,
+          partnerId: partner.id,
+          status: autoApprove ? 'APPROVED' : 'PENDING',
+          isOnline: autoApprove,
+          ...(autoApprove
+            ? {
+                approvedAt: now,
+                currentLat: 28.6139,
+                currentLng: 77.209,
+                lastLocationAt: now,
+              }
+            : {}),
+          licenseRef: data.aadhaar,
+        },
+      });
+      const vehicle = await tx.vehicle.create({
+        data: {
+          partnerId: partner.id,
+          currentDriverId: driver.id,
+          registrationNumber: regNo,
+          type: type as any,
+          capacityKg: VEHICLE_CAPACITIES_KG[type] || 750,
+          status: autoApprove ? 'ACTIVE' : 'PENDING',
+        },
+      });
       return { user, partner, driver, vehicle };
     });
+
+    if (autoApprove) {
+      await storeDriverLocation(created.driver.id, 28.6139, 77.209).catch(() => undefined);
+      await this.dispatchService.dispatchWaitingDatabaseBookings(created.driver.id).catch(() => undefined);
+    }
+
     return {
       accessToken: this.authService.createDriverAccessToken(created.user.id, created.driver.id),
       driver: {
         id: created.driver.id, userId: created.user.id, name: created.user.name || '', phone: created.user.phone || '', email,
-        isOnline: false, status: 'PENDING', rating: 5, totalTrips: 0,
+        isOnline: autoApprove,
+        currentLat: autoApprove ? 28.6139 : undefined,
+        currentLng: autoApprove ? 77.209 : undefined,
+        lastLocationAt: autoApprove ? now.toISOString() : undefined,
+        status: autoApprove ? 'APPROVED' : 'PENDING',
+        rating: 5, totalTrips: 0,
         partner: { id: created.partner.id, name: created.partner.displayName },
         drivingLicenseNumber: created.driver.licenseRef || undefined,
         vehicle: { id: created.vehicle.id, registrationNumber: created.vehicle.registrationNumber, model: data.vehicleModel || created.vehicle.registrationNumber, type: created.vehicle.type, capacityKg: created.vehicle.capacityKg, status: created.vehicle.status },

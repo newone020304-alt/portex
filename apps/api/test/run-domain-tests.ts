@@ -196,8 +196,42 @@ async function runTestSuite() {
     assignment: {
       findFirst: async () => null,
       findMany: async () => [],
+      count: async () => 0,
+    },
+    user: {
+      findUnique: async (args: any) => {
+        if (args?.where?.email === 'nodoc@portex.in' || args?.where?.phone === '+919876543210') {
+          if (args?.include?.driverProfile) {
+            return {
+              id: 'usr-nodoc-1',
+              name: 'No Google Driver',
+              phone: '+919876543210',
+              email: 'nodoc@portex.in',
+              isActive: true,
+              driverProfile: {
+                id: 'drv-nodoc-1',
+                userId: 'usr-nodoc-1',
+                partnerId: 'prt-nodoc-1',
+                status: 'PENDING',
+                isOnline: false,
+                licenseRef: 'DL-12345',
+                user: { id: 'usr-nodoc-1', name: 'No Google Driver', phone: '+919876543210', email: 'nodoc@portex.in', isActive: true },
+                partner: { id: 'prt-nodoc-1', displayName: 'No Google Driver Fleet' },
+                vehicles: [{ id: 'veh-nodoc-1', registrationNumber: 'DL01ZZ9999', type: 'TATA_ACE', capacityKg: 750, status: 'PENDING' }],
+              },
+            };
+          }
+        }
+        return null;
+      },
+      create: async (args: any) => ({ id: 'usr-nodoc-1', ...args.data }),
     },
   };
+  mockPrisma.fleetPartner.findUnique = async () => null;
+  mockPrisma.fleetPartner.create = async (args: any) => ({ id: 'prt-nodoc-1', ...args.data });
+  mockPrisma.driverProfile.create = async (args: any) => ({ id: 'drv-nodoc-1', ...args.data });
+  mockPrisma.vehicle.findUnique = async () => null;
+  mockPrisma.vehicle.create = async (args: any) => ({ id: 'veh-nodoc-1', ...args.data });
 
   const adminService = new AdminService(dispatchService, settlementsService, mockPrisma, trackingGateway);
   const approvedRes = await adminService.reviewDriver(pendingDriverId, 'APPROVE');
@@ -250,6 +284,103 @@ async function runTestSuite() {
   if (prevAdminKey === undefined) delete process.env.ADMIN_API_KEY;
   else process.env.ADMIN_API_KEY = prevAdminKey;
   console.log('  ✔ AdminKeyGuard verifies operator key when configured');
+
+  // -------------------------------------------------------------
+  // Test 5: Driver Registration & Sign-In Without Google Token
+  // -------------------------------------------------------------
+  console.log('\n▶ Test 5: Verifying Driver Registration & Sign-In Without Google ID Token');
+  const prevJwtSecret = process.env.JWT_SECRET;
+  process.env.JWT_SECRET = 'portex-test-jwt-secret-at-least-32-chars-long';
+  const registered = await driversService.registerDriver({
+    name: 'No Google Driver',
+    phone: '9876543210',
+    email: 'nodoc@portex.in',
+    vehicleType: 'TATA_ACE',
+    registrationNumber: 'DL01ZZ9999',
+    aadhaar: 'DL-12345',
+  });
+  assert(Boolean(registered.accessToken), 'Driver registration returns JWT without Google idToken');
+  assert.strictEqual(registered.driver.status, 'APPROVED');
+  assert.strictEqual(registered.driver.isOnline, true);
+  assert.strictEqual(registered.driver.vehicle?.status, 'ACTIVE');
+  assert.strictEqual(registered.driver.phone, '+919876543210');
+
+  const signedIn = await authService.driverLogin('9876543210');
+  assert(Boolean(signedIn.accessToken), 'Driver sign-in via mobile returns JWT without Google');
+  assert.strictEqual(signedIn.driver.id, 'drv-nodoc-1');
+  assert.strictEqual(signedIn.driver.status, 'APPROVED');
+  assert.strictEqual(signedIn.driver.isOnline, true);
+  assert.strictEqual(signedIn.driver.vehicle?.status, 'ACTIVE');
+
+  // Test passenger & canter vehicle types in dispatch booking and driver registration
+  const prevDriverCreate = mockPrisma.driverProfile.create;
+  const prevVehicleCreate = mockPrisma.vehicle.create;
+  let capturedRegVehicleType = '';
+  mockPrisma.driverProfile.create = async (args: any) => ({ id: 'drv-ride-1', ...args.data });
+  mockPrisma.vehicle.create = async (args: any) => {
+    capturedRegVehicleType = args.data.type;
+    return { id: 'veh-ride-1', ...args.data };
+  };
+  await driversService.registerDriver({
+    name: 'Ride Captain',
+    phone: '9876543211',
+    email: 'captain@portex.in',
+    vehicleType: 'RIDE_BIKE',
+    registrationNumber: 'DL01RB0001',
+    aadhaar: 'DL-9988',
+  });
+  assert.strictEqual(capturedRegVehicleType, 'RIDE_BIKE');
+  mockPrisma.driverProfile.create = prevDriverCreate;
+  mockPrisma.vehicle.create = prevVehicleCreate;
+
+  const createdBookings: string[] = [];
+  mockPrisma.user.findUnique = async () => ({ id: 'cust-1' });
+  mockPrisma.user.update = async (args: any) => ({ id: args.where.id });
+  mockPrisma.city = { upsert: async () => ({ id: 'city-del' }) };
+  mockPrisma.booking.create = async (args: any) => {
+    createdBookings.push(args.data.vehicleType);
+    return {
+      id: `bk-${args.data.vehicleType}`,
+      bookingNumber: args.data.bookingNumber,
+      status: 'SEARCHING_DRIVER',
+      vehicleType: args.data.vehicleType,
+      totalAmount: args.data.totalAmount,
+      pickupAddress: args.data.pickupAddress,
+      dropAddress: args.data.dropAddress,
+    };
+  };
+  mockPrisma.bookingStatusHistory = { create: async () => ({ id: 'hist-1' }) };
+  const dbBookingsService = new BookingsService(
+    pricingService,
+    dbDispatchService,
+    trackingGateway,
+    settlementsService,
+    mockPrisma,
+  );
+  for (const vt of ['RIDE_BIKE', 'RIDE_PRIME', 'CANTER_14FT', 'OUTSTATION_TRAVELLER']) {
+    await dbBookingsService.createDispatchBooking({
+      bookingRefId: `PTX-TEST-${vt}`,
+      customerName: 'Customer',
+      customerPhone: '+919999000011',
+      customerEmail: 'cust@portex.in',
+      pickupAddress: 'Connaught Place, New Delhi',
+      dropAddress: 'Gurugram CyberHub',
+      vehicleName: vt,
+      vehicleType: vt,
+      fare: 199,
+      distanceKm: 12,
+      durationMin: 30,
+      pickupLat: 28.63,
+      pickupLng: 77.21,
+      dropLat: 28.49,
+      dropLng: 77.08,
+    });
+  }
+  assert.deepStrictEqual(createdBookings, ['RIDE_BIKE', 'RIDE_PRIME', 'CANTER_14FT', 'OUTSTATION_TRAVELLER']);
+
+  if (prevJwtSecret === undefined) delete process.env.JWT_SECRET;
+  else process.env.JWT_SECRET = prevJwtSecret;
+  console.log('  ✔ Drivers can register and sign in without Google Sign-In and all 14 vehicle types are dispatchable');
 
   console.log('\n======================================================');
   console.log('🎉 ALL DELHI NCR PLATFORM TESTS PASSED WITH 100% SUCCESS!');

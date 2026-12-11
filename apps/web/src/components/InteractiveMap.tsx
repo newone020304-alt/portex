@@ -68,8 +68,8 @@ const OSM_FALLBACK_STYLE: mapboxgl.StyleSpecification = {
 function getMapStyle(theme: 'light' | 'dark') {
   if (!MAPBOX_TOKEN) return OSM_FALLBACK_STYLE;
   return theme === 'dark'
-    ? 'mapbox://styles/mapbox/navigation-night-v1'
-    : 'mapbox://styles/mapbox/navigation-day-v1';
+    ? 'mapbox://styles/mapbox/dark-v11'
+    : 'mapbox://styles/mapbox/streets-v12';
 }
 
 export default function InteractiveMap({
@@ -93,12 +93,15 @@ export default function InteractiveMap({
   const searchSeqRef = useRef(0);
   const usedFallbackStyleRef = useRef(false);
   const lastGeoJsonRef = useRef<GeoJSON.Feature<GeoJSON.LineString> | null>(null);
+  const lastRouteMetricsRef = useRef<{ distanceKm: number; durationMin: number; isApproximate: boolean } | null>(null);
   const isMountedRef = useRef(true);
   const prevThemeRef = useRef(theme);
 
   // Refs for latest callbacks/targets inside map event handlers
   const activeTargetRef = useRef(activeTarget);
   const onSelectLocationRef = useRef(onSelectLocation);
+  const onRouteCalculatedRef = useRef(onRouteCalculated);
+  const onDetectErrorRef = useRef(onDetectError);
   const coordsRef = useRef({ pickup, drop, stop });
   useEffect(() => {
     activeTargetRef.current = activeTarget;
@@ -107,8 +110,31 @@ export default function InteractiveMap({
     onSelectLocationRef.current = onSelectLocation;
   }, [onSelectLocation]);
   useEffect(() => {
+    onRouteCalculatedRef.current = onRouteCalculated;
+  }, [onRouteCalculated]);
+  useEffect(() => {
+    onDetectErrorRef.current = onDetectError;
+  }, [onDetectError]);
+  useEffect(() => {
     coordsRef.current = { pickup, drop, stop };
   }, [pickup, drop, stop]);
+
+  const emitRouteCalculated = useCallback(
+    (distanceKm: number, durationMin: number, isApproximate: boolean) => {
+      const prev = lastRouteMetricsRef.current;
+      if (
+        prev &&
+        prev.distanceKm === distanceKm &&
+        prev.durationMin === durationMin &&
+        prev.isApproximate === isApproximate
+      ) {
+        return;
+      }
+      lastRouteMetricsRef.current = { distanceKm, durationMin, isApproximate };
+      onRouteCalculatedRef.current?.(distanceKm, durationMin, isApproximate);
+    },
+    [],
+  );
 
   // Search & GPS states
   const [searchQuery, setSearchQuery] = useState('');
@@ -250,8 +276,8 @@ export default function InteractiveMap({
         roadDurMin = Math.max(1, Math.round(roadDistKm * 2.8));
       }
 
-      if (roadDistKm > 0 && onRouteCalculated) {
-        onRouteCalculated(roadDistKm, roadDurMin, isApproximate);
+      if (roadDistKm > 0) {
+        emitRouteCalculated(roadDistKm, roadDurMin, isApproximate);
       }
 
       if (!isMountedRef.current || mapRef.current !== map) return;
@@ -268,7 +294,7 @@ export default function InteractiveMap({
       lastGeoJsonRef.current = geojson;
       upsertRouteLayers(map, geojson);
     },
-    [onRouteCalculated, upsertRouteLayers]
+    [emitRouteCalculated, upsertRouteLayers]
   );
 
   // Recenter and Fit Bounds helper
@@ -343,12 +369,12 @@ export default function InteractiveMap({
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Unable to detect your location.';
       setGpsStatusMessage(msg);
-      if (onDetectError) onDetectError(msg);
+      onDetectErrorRef.current?.(msg);
       window.setTimeout(() => setGpsStatusMessage(''), 5000);
     } finally {
       setIsDetectingGps(false);
     }
-  }, [isDetectingGps, onDetectError]);
+  }, [isDetectingGps]);
 
   // Initialize WebGL GPU-Accelerated Mapbox Map
   useEffect(() => {
@@ -389,8 +415,10 @@ export default function InteractiveMap({
 
     mapRef.current = map;
 
-    map.on('error', () => {
-      if (!usedFallbackStyleRef.current && mapRef.current) {
+    map.on('error', (event) => {
+      const status = (event as any)?.error?.status;
+      const shouldFallback = status === 401 || status === 403 || !map.isStyleLoaded();
+      if (shouldFallback && !usedFallbackStyleRef.current && mapRef.current) {
         usedFallbackStyleRef.current = true;
         mapRef.current.setStyle(OSM_FALLBACK_STYLE);
       }
@@ -570,11 +598,11 @@ export default function InteractiveMap({
         lastGeoJsonRef.current = null;
         const source = map.getSource('route-line-source') as mapboxgl.GeoJSONSource | undefined;
         source?.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } });
-        onRouteCalculated?.(0, 0, true);
+        emitRouteCalculated(0, 0, true);
       }
     }
     fitRouteBounds(pickup, drop, stop, 650);
-  }, [pickup.lat, pickup.lng, pickup.geocoded, drop.lat, drop.lng, drop.geocoded, stop?.lat, stop?.lng, stop, updateRouteLine, fitRouteBounds, onRouteCalculated]);
+  }, [pickup.lat, pickup.lng, pickup.geocoded, drop.lat, drop.lng, drop.geocoded, stop?.lat, stop?.lng, stop, updateRouteLine, fitRouteBounds, emitRouteCalculated]);
 
   // Address Search Autocomplete inside map overlay
   useEffect(() => {

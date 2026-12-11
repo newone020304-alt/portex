@@ -1,4 +1,10 @@
-import { Injectable, UnauthorizedException, Logger, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Injectable,
+  UnauthorizedException,
+  BadRequestException,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
 import { DataStore, UserRole } from '../../database/data-store';
 import { PrismaService } from '../../database/prisma.service';
@@ -53,26 +59,247 @@ export class AuthService {
     }
   }
 
+  private formatDatabaseDriver(profile: any, completedTrips: number) {
+    const vehicle = profile.vehicles?.[0];
+    return {
+      id: profile.id,
+      userId: profile.user.id,
+      name: profile.user.name || '',
+      phone: profile.user.phone || '',
+      email: profile.user.email || '',
+      isOnline: profile.isOnline,
+      currentLat: profile.currentLat ? Number(profile.currentLat) : undefined,
+      currentLng: profile.currentLng ? Number(profile.currentLng) : undefined,
+      lastLocationAt: profile.lastLocationAt?.toISOString(),
+      drivingLicenseNumber: profile.licenseRef || undefined,
+      status: profile.status,
+      rating: 5,
+      totalTrips: completedTrips,
+      partner: { id: profile.partner.id, name: profile.partner.displayName },
+      vehicle: vehicle
+        ? {
+            id: vehicle.id,
+            registrationNumber: vehicle.registrationNumber,
+            model: vehicle.registrationNumber,
+            type: vehicle.type,
+            capacityKg: vehicle.capacityKg,
+            status: vehicle.status,
+          }
+        : undefined,
+    };
+  }
+
+  private async ensureDefaultOnlineDriver(profile: any) {
+    if (
+      !this.prisma.isConnected ||
+      process.env.REQUIRE_ADMIN_APPROVAL === 'true' ||
+      (profile.status !== 'PENDING' && profile.status !== 'APPROVED')
+    ) {
+      return profile;
+    }
+
+    const now = new Date();
+    const needsPartnerApprove = profile.partner?.status === 'PENDING';
+    const needsVehicleActivate = (profile.vehicles || []).some((v: any) => v.status === 'PENDING');
+    const needsProfileUpdate =
+      profile.status === 'PENDING' ||
+      !profile.isOnline ||
+      profile.currentLat === null ||
+      profile.currentLng === null ||
+      !profile.lastLocationAt;
+
+    if (!needsPartnerApprove && !needsVehicleActivate && !needsProfileUpdate) {
+      return profile;
+    }
+
+    if (needsPartnerApprove && profile.partner?.id) {
+      await this.prisma.fleetPartner
+        .update({ where: { id: profile.partner.id }, data: { status: 'APPROVED' } })
+        .catch(() => undefined);
+    }
+    if (needsVehicleActivate) {
+      await this.prisma.vehicle
+        .updateMany({
+          where: { currentDriverId: profile.id, status: 'PENDING' },
+          data: { status: 'ACTIVE' },
+        })
+        .catch(() => undefined);
+    }
+
+    const lat = profile.currentLat !== null && profile.currentLat !== undefined ? profile.currentLat : 28.6139;
+    const lng = profile.currentLng !== null && profile.currentLng !== undefined ? profile.currentLng : 77.209;
+    await this.prisma.driverProfile
+      .update({
+        where: { id: profile.id },
+        data: {
+          status: 'APPROVED',
+          isOnline: true,
+          ...(profile.status === 'PENDING' ? { approvedAt: now } : {}),
+          currentLat: lat,
+          currentLng: lng,
+          lastLocationAt: now,
+        },
+      })
+      .catch(() => undefined);
+
+    return (
+      (await this.prisma.driverProfile.findUnique({
+        where: { id: profile.id },
+        include: { user: true, vehicles: true, partner: true },
+      })) || {
+        ...profile,
+        status: 'APPROVED',
+        isOnline: true,
+        currentLat: lat,
+        currentLng: lng,
+        lastLocationAt: now,
+        partner: profile.partner ? { ...profile.partner, status: 'APPROVED' } : profile.partner,
+        vehicles: (profile.vehicles || []).map((v: any) =>
+          v.status === 'PENDING' ? { ...v, status: 'ACTIVE' } : v,
+        ),
+      }
+    );
+  }
+
   async googleDriverLogin(idToken: string) {
     if (!this.prisma.isConnected) throw new ServiceUnavailableException('Driver sign-in requires the configured database.');
     const claims = await this.verifyGoogleIdToken(idToken);
     const user = await this.prisma.user.findUnique({ where: { email: String(claims.email).toLowerCase() }, include: { driverProfile: { include: { user: true, vehicles: true, partner: true } } } });
     if (!user?.driverProfile) return { registrationRequired: true, identity: { email: String(claims.email).toLowerCase(), name: claims.name || claims.given_name || '', picture: claims.picture || '' } };
-    const profile = user.driverProfile;
-    const vehicle = profile.vehicles[0];
+    const profile = await this.ensureDefaultOnlineDriver(user.driverProfile);
     const completedTrips = await this.prisma.assignment.count({ where: { driverId: profile.id, status: 'COMPLETED' } });
     return {
       registrationRequired: false,
       accessToken: this.signDriverToken({ sub: user.id, role: 'DRIVER', driverId: profile.id }),
+      driver: this.formatDatabaseDriver(profile, completedTrips),
+    };
+  }
+
+  async driverLogin(identifier: string) {
+    const trimmed = identifier?.trim() || '';
+    if (!trimmed) {
+      throw new BadRequestException('Enter your registered mobile number, email, or Driver ID.');
+    }
+
+    const digits = trimmed.replace(/\D/g, '');
+    const last10 = digits.length >= 10 ? digits.slice(-10) : '';
+    const phoneCandidates = Array.from(
+      new Set(
+        [
+          trimmed,
+          last10 ? `+91${last10}` : '',
+          last10,
+          digits ? `+${digits}` : '',
+        ].filter(Boolean),
+      ),
+    );
+    const emailLower = trimmed.toLowerCase();
+
+    if (this.prisma.isConnected) {
+      const include = { user: true, vehicles: true, partner: true };
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed);
+      let profile: any = null;
+
+      if (isUuid) {
+        profile = await this.prisma.driverProfile.findUnique({ where: { id: trimmed }, include });
+      }
+      if (!profile && trimmed.includes('@')) {
+        const user = await this.prisma.user.findUnique({
+          where: { email: emailLower },
+          include: { driverProfile: { include } },
+        });
+        profile = user?.driverProfile || null;
+      }
+      if (!profile && phoneCandidates.length > 0) {
+        for (const candidate of phoneCandidates) {
+          const user = await this.prisma.user.findUnique({
+            where: { phone: candidate },
+            include: { driverProfile: { include } },
+          });
+          if (user?.driverProfile) {
+            profile = user.driverProfile;
+            break;
+          }
+        }
+      }
+
+      if (!profile?.user) {
+        throw new UnauthorizedException(
+          'No registered driver account matched that mobile number, email, or Driver ID.',
+        );
+      }
+      if (profile.user.isActive === false) {
+        throw new UnauthorizedException('This driver account is disabled.');
+      }
+
+      const activeProfile = await this.ensureDefaultOnlineDriver(profile);
+      const completedTrips = await this.prisma.assignment.count({
+        where: { driverId: activeProfile.id, status: 'COMPLETED' },
+      });
+      return {
+        registrationRequired: false,
+        accessToken: this.signDriverToken({
+          sub: activeProfile.user.id,
+          role: 'DRIVER',
+          driverId: activeProfile.id,
+        }),
+        driver: this.formatDatabaseDriver(activeProfile, completedTrips),
+      };
+    }
+
+    const profile = this.store.driverProfiles.find((p) => {
+      if (p.id === trimmed) return true;
+      const user = this.store.users.find((u) => u.id === p.userId);
+      if (!user) return false;
+      if (user.email?.toLowerCase() === emailLower) return true;
+      if (phoneCandidates.includes(user.phone)) return true;
+      if (last10 && user.phone.replace(/\D/g, '').endsWith(last10)) return true;
+      return false;
+    });
+
+    if (!profile) {
+      throw new UnauthorizedException(
+        'No registered driver account matched that mobile number, email, or Driver ID.',
+      );
+    }
+    const user = this.store.users.find((u) => u.id === profile.userId);
+    const vehicle = this.store.vehicles.find((v) => v.currentDriverId === profile.id);
+    const partner = this.store.fleetPartners.find((pt) => pt.id === profile.partnerId);
+
+    if (
+      process.env.REQUIRE_ADMIN_APPROVAL !== 'true' &&
+      (profile.status === 'PENDING' || profile.status === 'APPROVED')
+    ) {
+      profile.status = 'APPROVED';
+      profile.isOnline = true;
+      profile.lastLocationAt = new Date();
+      if (vehicle && vehicle.status === 'PENDING') vehicle.status = 'ACTIVE';
+      if (partner && partner.status === 'PENDING') partner.status = 'APPROVED';
+    }
+
+    return {
+      registrationRequired: false,
+      accessToken: this.signDriverToken({
+        sub: profile.userId,
+        role: 'DRIVER',
+        driverId: profile.id,
+      }),
       driver: {
-        id: profile.id, userId: user.id, name: user.name || '', phone: user.phone || '', email: user.email || '',
-        isOnline: profile.isOnline, currentLat: profile.currentLat ? Number(profile.currentLat) : undefined,
-        currentLng: profile.currentLng ? Number(profile.currentLng) : undefined,
+        id: profile.id,
+        userId: profile.userId,
+        name: user?.name || '',
+        phone: user?.phone || '',
+        email: user?.email || '',
+        isOnline: profile.isOnline,
+        currentLat: profile.currentLat,
+        currentLng: profile.currentLng,
         lastLocationAt: profile.lastLocationAt?.toISOString(),
-        drivingLicenseNumber: profile.licenseRef || undefined,
+        drivingLicenseNumber: profile.drivingLicenseNumber,
         status: profile.status,
-        rating: 5, totalTrips: completedTrips, partner: { id: profile.partner.id, name: profile.partner.displayName },
-        vehicle: vehicle ? { id: vehicle.id, registrationNumber: vehicle.registrationNumber, model: vehicle.registrationNumber, type: vehicle.type, capacityKg: vehicle.capacityKg, status: vehicle.status } : undefined,
+        rating: profile.rating,
+        totalTrips: profile.totalTrips,
+        partner: partner ? { id: partner.id, name: partner.displayName } : undefined,
+        vehicle,
       },
     };
   }

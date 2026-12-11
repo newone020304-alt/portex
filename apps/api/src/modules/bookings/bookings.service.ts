@@ -184,10 +184,10 @@ export class BookingsService {
         Number(dto.pickupLng) < -180 || Number(dto.pickupLng) > 180 || Number(dto.dropLng) < -180 || Number(dto.dropLng) > 180) {
       throw new BadRequestException('Valid pickup and delivery map coordinates are required.');
     }
-    const supportedVehicleTypes = new Set(['TWO_WHEELER', 'THREE_WHEELER', 'THREE_WHEELER_ELECTRIC', 'TATA_ACE', 'PICKUP_8FT', 'TATA_407']);
+    const supportedVehicleTypes = new Set<string>(Object.values(VehicleType));
     const vehicleType = String(dto.vehicleType || '').toUpperCase();
     if (!supportedVehicleTypes.has(vehicleType)) {
-      throw new BadRequestException('This vehicle type is not available for driver dispatch yet. Choose a goods vehicle from the list.');
+      throw new BadRequestException('This vehicle type is not available for driver dispatch yet.');
     }
     const fare = Number(dto.fare);
     const distanceKm = Number(dto.distanceKm);

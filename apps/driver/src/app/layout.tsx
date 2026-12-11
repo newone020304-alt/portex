@@ -14,6 +14,9 @@ export const metadata: Metadata = {
     statusBarStyle: 'default',
     title: 'Portex Driver',
   },
+  other: {
+    'mobile-web-app-capable': 'yes',
+  },
   robots: {
     index: false,
     follow: false,

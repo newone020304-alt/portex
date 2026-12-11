@@ -26,6 +26,13 @@ export const driverService = {
     return fetchJson('/auth/google/driver', { method: 'POST', body: JSON.stringify({ idToken }) });
   },
 
+  signInWithIdentifier(identifier: string): Promise<DriverAuthResponse> {
+    return fetchJson('/auth/driver/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier }),
+    });
+  },
+
   getProfile(driverId: string): Promise<DriverProfile> {
     return fetchJson(`/drivers/profile?driverId=${encodeURIComponent(driverId)}`);
   },
