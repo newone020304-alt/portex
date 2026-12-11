@@ -2,8 +2,47 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer components {
-  .tap-scale {
-    @apply transition-transform duration-150 active:scale-95 cursor-pointer;
+:root {
+  color-scheme: light;
+}
+
+html,
+body {
+  background-color: #f9f9ff;
+  color: #191c20;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@layer utilities {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.driver-map-card { overflow: hidden; border: 1px solid #dedee8; border-radius: 1rem; background: #fff; box-shadow: 0 2px 8px #191c2010; }
+.driver-map-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .9rem 1rem; }
+.driver-map-heading strong, .driver-map-heading span { display: block; }
+.driver-map-heading strong { color: #191c20; font-size: .9rem; }
+.driver-map-heading div > span { margin-top: .2rem; color: #62636c; font-size: .72rem; }
+.driver-map-live { display: flex !important; align-items: center; gap: .35rem; color: #777783; font-size: .65rem; font-weight: 700; letter-spacing: .04em; }
+.driver-map-live i { width: .42rem; height: .42rem; border-radius: 50%; background: #a8a8b2; }
+.driver-map-live.is-live { color: #157347; }
+.driver-map-live.is-live i { background: #24a46d; box-shadow: 0 0 0 4px #24a46d20; animation: portex-live-pulse 2.4s ease-out infinite; }
+.driver-map-canvas { width: 100%; height: 230px; background: #eeeff5; }
+.driver-map-empty { display: grid; min-height: 145px; place-items: center; padding: 1.25rem; background: #f3f3f8; color: #62636c; text-align: center; font-size: .8rem; }
+.driver-map-route { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; padding: .75rem 1rem; color: #4d4e57; font-size: .72rem; }
+.driver-map-route span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.driver-map-route span:last-child { text-align: right; }
+.portex-driver-marker { position: relative; width: 18px; height: 18px; border: 3px solid #fff; border-radius: 50%; background: #5147d9; box-shadow: 0 2px 8px #191c2060; }
+.portex-driver-marker::after { position: absolute; inset: -8px; border: 2px solid #5147d966; border-radius: 50%; content: ''; animation: portex-marker-pulse 2.2s ease-out infinite; }
+@keyframes portex-live-pulse { 0%, 100% { box-shadow: 0 0 0 3px #24a46d1a; } 50% { box-shadow: 0 0 0 6px #24a46d2e; } }
+@keyframes portex-marker-pulse { 0% { transform: scale(.45); opacity: .85; } 100% { transform: scale(1.65); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
 }

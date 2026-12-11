@@ -9,6 +9,7 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { Logger } from '@nestjs/common';
+import { createHmac, timingSafeEqual } from 'crypto';
 
 export interface DriverLocationPayload {
   driverId: string;
@@ -31,6 +32,23 @@ export class TrackingGateway implements OnGatewayConnection, OnGatewayDisconnect
   server: Server;
 
   private readonly logger = new Logger(TrackingGateway.name);
+
+  private driverClaims(client: Socket) {
+    const token = String(client.handshake.auth?.token || '');
+    const parts = token.split('.');
+    const secret = process.env.JWT_SECRET;
+    if (!secret || parts.length !== 3) return null;
+    const input = `${parts[0]}.${parts[1]}`;
+    const expected = createHmac('sha256', secret).update(input).digest();
+    const supplied = Buffer.from(parts[2], 'base64url');
+    if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) return null;
+    try {
+      const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+      return claims.role === 'DRIVER' && claims.exp > Date.now() / 1000 ? claims : null;
+    } catch {
+      return null;
+    }
+  }
 
   handleConnection(client: Socket) {
     this.logger.log(`Client connected: ${client.id}`);
@@ -56,10 +74,15 @@ export class TrackingGateway implements OnGatewayConnection, OnGatewayDisconnect
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { driverId: string },
   ) {
+    const claims = this.driverClaims(client);
+    if (!claims || claims.driverId !== data?.driverId) {
+      client.emit('driver.auth.error', { message: 'A valid driver session is required.' });
+      client.disconnect(true);
+      return { success: false };
+    }
     const room = `driver:${data.driverId}`;
     client.join(room);
-    client.join('drivers');
-    this.logger.log(`Driver socket ${client.id} registered for notifications in room ${room} and drivers pool`);
+    this.logger.log(`Driver socket ${client.id} registered for notifications in room ${room}`);
     return { success: true, room };
   }
 
@@ -75,6 +98,11 @@ export class TrackingGateway implements OnGatewayConnection, OnGatewayDisconnect
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: DriverLocationPayload,
   ) {
+    const claims = this.driverClaims(client);
+    if (!claims || claims.driverId !== payload?.driverId) {
+      client.emit('driver.auth.error', { message: 'A valid driver session is required.' });
+      return { received: false };
+    }
     const timestamp = payload.recordedAt || new Date().toISOString();
     const eventData = {
       ...payload,
@@ -103,7 +131,6 @@ export class TrackingGateway implements OnGatewayConnection, OnGatewayDisconnect
   emitToDriver(driverId: string, event: string, data: any) {
     if (this.server) {
       this.server.to(`driver:${driverId}`).emit(event, data);
-      this.server.to('drivers').emit(event, data);
     }
   }
 

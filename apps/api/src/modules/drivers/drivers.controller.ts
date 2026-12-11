@@ -6,18 +6,16 @@ import {
   Body,
   Param,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import { DriversService } from './drivers.service';
 import { BookingStatus } from '../../database/data-store';
+import { DriverJwtGuard } from './driver-jwt.guard';
 
 @Controller('drivers')
+@UseGuards(DriverJwtGuard)
 export class DriversController {
   constructor(private readonly driversService: DriversService) {}
-
-  @Get()
-  getAllDrivers() {
-    return this.driversService.getAllDrivers();
-  }
 
   @Get('profile')
   getDriverProfile(@Query('driverId') driverId?: string) {
@@ -65,6 +63,11 @@ export class DriversController {
     return this.driversService.getActiveTrip(driverId);
   }
 
+  @Get('trips')
+  getDriverTrips(@Query('driverId') driverId: string) {
+    return this.driversService.getDriverTrips(driverId);
+  }
+
   @Post('trips/:id/status')
   updateTripStatus(
     @Param('id') bookingId: string,
@@ -99,6 +102,17 @@ export class DriversController {
     );
   }
 
+  @Post('location')
+  updateLiveLocation(
+    @Body('driverId') driverId: string,
+    @Body('latitude') latitude: number,
+    @Body('longitude') longitude: number,
+    @Body('speed') speed?: number,
+    @Body('heading') heading?: number,
+  ) {
+    return this.driversService.streamGpsLocation('', driverId, latitude, longitude, speed, heading);
+  }
+
   @Get('earnings')
   getEarnings(@Query('driverId') driverId: string) {
     return this.driversService.getEarnings(driverId);
@@ -117,6 +131,7 @@ export class DriversController {
       registrationNumber: string;
       licenseUrl?: string;
       profilePhotoUrl?: string;
+      idToken?: string;
     },
   ) {
     return this.driversService.registerDriver(body);

@@ -3,6 +3,7 @@ import {
   Logger,
   ConflictException,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -13,6 +14,9 @@ import {
 } from '../../database/data-store';
 import { TrackingGateway } from '../tracking/tracking.gateway';
 import { LocationsService } from '../locations/locations.service';
+import { PrismaService } from '../../database/prisma.service';
+
+export const RECENT_LOCATION_MAX_AGE_MS = 10 * 60 * 1000;
 
 export interface DispatchCandidate {
   driver: any;
@@ -23,15 +27,180 @@ export interface DispatchCandidate {
 }
 
 @Injectable()
-export class DispatchService {
+export class DispatchService implements OnModuleInit {
   private readonly logger = new Logger(DispatchService.name);
   private store = DataStore.getInstance();
   private offerTimers: Map<string, NodeJS.Timeout> = new Map();
+  private databaseOfferTimers: Map<string, NodeJS.Timeout> = new Map();
+  private scheduledBookingTimers: Map<string, NodeJS.Timeout> = new Map();
 
   constructor(
     private readonly trackingGateway: TrackingGateway,
     private readonly locationsService: LocationsService,
+    private readonly prisma: PrismaService = null as any,
   ) {}
+
+  async onModuleInit() {
+    if (!this.prisma?.isConnected) return;
+    try {
+      const now = new Date();
+      const activeOffers = await this.prisma.assignment.findMany({
+        where: { status: 'OFFERED', expiresAt: { gt: now } },
+        select: { id: true, bookingId: true, driverId: true, expiresAt: true },
+      });
+      activeOffers.forEach((offer) => this.scheduleDatabaseOfferExpiry(offer));
+      const searchingBookings = await this.prisma.booking.findMany({
+        where: {
+          status: 'SEARCHING_DRIVER',
+          assignments: { none: { status: 'OFFERED', expiresAt: { gt: now } } },
+        },
+        select: { id: true },
+        take: 250,
+      });
+      await Promise.all(searchingBookings.map((booking) => this.dispatchDatabaseBooking(booking.id)));
+    } catch (error) {
+      this.logger.error('Could not recover pending database dispatches.', error instanceof Error ? error.stack : undefined);
+    }
+  }
+
+  private scheduleDatabaseOfferExpiry(offer: { id: string; bookingId: string; driverId: string; expiresAt: Date }) {
+    const existing = this.databaseOfferTimers.get(offer.id);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      void (async () => {
+        this.databaseOfferTimers.delete(offer.id);
+        const expired = await this.prisma.assignment.updateMany({
+          where: { id: offer.id, status: 'OFFERED', expiresAt: { lte: new Date() } },
+          data: { status: 'EXPIRED' },
+        });
+        if (!expired.count) return;
+        this.trackingGateway.emitToDriver(offer.driverId, 'driver.offer.expired', { assignmentId: offer.id });
+        await this.dispatchDatabaseBooking(offer.bookingId);
+      })().catch((error) => this.logger.error('Could not advance an expired database offer.', error instanceof Error ? error.stack : undefined));
+    }, Math.max(0, offer.expiresAt.getTime() - Date.now()));
+    this.databaseOfferTimers.set(offer.id, timer);
+  }
+
+  private scheduleDatabaseBooking(bookingId: string, scheduledFor: Date) {
+    const existing = this.scheduledBookingTimers.get(bookingId);
+    if (existing) clearTimeout(existing);
+    const timer = setTimeout(() => {
+      this.scheduledBookingTimers.delete(bookingId);
+      void this.dispatchDatabaseBooking(bookingId).catch((error) =>
+        this.logger.error('Could not start a scheduled database dispatch.', error instanceof Error ? error.stack : undefined),
+      );
+    }, Math.min(Math.max(0, scheduledFor.getTime() - Date.now()), 2_147_000_000));
+    this.scheduledBookingTimers.set(bookingId, timer);
+  }
+
+  async dispatchDatabaseBooking(bookingId: string) {
+    if (!this.prisma?.isConnected) return;
+    const booking = await this.prisma.booking.findUnique({ where: { id: bookingId } });
+    if (!booking || booking.status !== 'SEARCHING_DRIVER') return;
+    if (booking.scheduledFor && booking.scheduledFor.getTime() > Date.now()) {
+      this.scheduleDatabaseBooking(booking.id, booking.scheduledFor);
+      return;
+    }
+    const activeOffer = await this.prisma.assignment.findFirst({
+      where: { bookingId, status: 'OFFERED', expiresAt: { gt: new Date() } },
+      select: { id: true },
+    });
+    const activeAssignment = await this.prisma.assignment.findFirst({
+      where: { bookingId, status: 'ACCEPTED' },
+      select: { id: true },
+    });
+    if (activeOffer || activeAssignment) return;
+    const previousAssignments = await this.prisma.assignment.findMany({ where: { bookingId }, select: { driverId: true } });
+    const attemptedDriverIds = new Set(previousAssignments.map((assignment) => assignment.driverId));
+    const recentCutoff = new Date(Date.now() - RECENT_LOCATION_MAX_AGE_MS);
+    const drivers = await this.prisma.driverProfile.findMany({
+      where: {
+        status: 'APPROVED', isOnline: true,
+        currentLat: { not: null }, currentLng: { not: null },
+        lastLocationAt: { gte: recentCutoff },
+        assignments: { none: { status: 'ACCEPTED' } },
+        vehicles: { some: { type: booking.vehicleType, status: 'ACTIVE' } },
+      },
+      include: { user: true, vehicles: { where: { type: booking.vehicleType, status: 'ACTIVE' } } },
+    });
+    const radians = (value: number) => value * Math.PI / 180;
+    const candidates = drivers.map((driver) => {
+      const lat1 = Number(booking.pickupLat), lng1 = Number(booking.pickupLng);
+      const lat2 = Number(driver.currentLat), lng2 = Number(driver.currentLng);
+      const a = Math.sin(radians(lat2 - lat1) / 2) ** 2 + Math.cos(radians(lat1)) * Math.cos(radians(lat2)) * Math.sin(radians(lng2 - lng1) / 2) ** 2;
+      return { driver, distanceKm: 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) };
+    }).filter((entry) => entry.distanceKm <= 30 && !attemptedDriverIds.has(entry.driver.id)).sort((a, b) => a.distanceKm - b.distanceKm);
+    const candidate = candidates[0];
+    const vehicle = candidate?.driver.vehicles[0];
+    if (!candidate || !vehicle) return;
+    const previous = await this.prisma.assignment.aggregate({ where: { bookingId }, _max: { attemptNumber: true } });
+    const expiresAt = new Date(Date.now() + 45_000);
+    let assignment;
+    try {
+      assignment = await this.prisma.$transaction(async (tx) => {
+        const stillSearching = await tx.booking.findFirst({
+          where: { id: bookingId, status: 'SEARCHING_DRIVER', assignments: { none: { status: 'OFFERED', expiresAt: { gt: new Date() } } } },
+          select: { id: true },
+        });
+        if (!stillSearching) return null;
+        return tx.assignment.create({
+          data: { bookingId, driverId: candidate.driver.id, vehicleId: vehicle.id, attemptNumber: (previous._max.attemptNumber || 0) + 1, expiresAt },
+        });
+      });
+    } catch (error: any) {
+      if (error?.code === 'P2002') return;
+      throw error;
+    }
+    if (!assignment) return;
+    this.scheduleDatabaseOfferExpiry({ id: assignment.id, bookingId, driverId: candidate.driver.id, expiresAt });
+    this.trackingGateway.emitToDriver(candidate.driver.id, 'driver.offer', {
+      assignmentId: assignment.id, bookingId: booking.bookingNumber, bookingNumber: booking.bookingNumber,
+      vehicleType: booking.vehicleType, pickupAddress: booking.pickupAddress, dropAddress: booking.dropAddress,
+      distanceKm: Number(booking.distanceMeters) / 1000, totalFare: Number(booking.totalAmount),
+      estimatedEarning: Number(booking.totalAmount), paymentMode: booking.paymentMode,
+      expiresAt: expiresAt.toISOString(), expiresInSeconds: 45, goodsDescription: booking.goodsDescription,
+      booking: {
+        id: booking.bookingNumber, bookingNumber: booking.bookingNumber, status: booking.status,
+        vehicleType: booking.vehicleType, pickupAddress: booking.pickupAddress, dropAddress: booking.dropAddress,
+        pickupLat: Number(booking.pickupLat), pickupLng: Number(booking.pickupLng), dropLat: Number(booking.dropLat), dropLng: Number(booking.dropLng),
+        distanceKm: Number(booking.distanceMeters) / 1000, durationMin: Math.round(booking.durationSeconds / 60),
+        totalAmount: Number(booking.totalAmount), fare: Number(booking.totalAmount), paymentMode: booking.paymentMode,
+        goodsDescription: booking.goodsDescription, createdAt: booking.createdAt.toISOString(),
+      },
+    });
+  }
+
+  async dispatchWaitingDatabaseBookings(driverId: string) {
+    if (!this.prisma?.isConnected) return;
+    const recentCutoff = Date.now() - RECENT_LOCATION_MAX_AGE_MS;
+    const driver = await this.prisma.driverProfile.findUnique({
+      where: { id: driverId },
+      include: { vehicles: { where: { status: 'ACTIVE' } } },
+    });
+    if (
+      !driver ||
+      driver.status !== 'APPROVED' ||
+      !driver.isOnline ||
+      driver.currentLat === null ||
+      driver.currentLng === null ||
+      !driver.lastLocationAt ||
+      driver.lastLocationAt.getTime() < recentCutoff
+    ) return;
+    const vehicleTypes = [...new Set(driver.vehicles.map((vehicle) => vehicle.type))];
+    if (!vehicleTypes.length) return;
+    const bookings = await this.prisma.booking.findMany({
+      where: {
+        status: 'SEARCHING_DRIVER',
+        vehicleType: { in: vehicleTypes },
+        OR: [{ scheduledFor: null }, { scheduledFor: { lte: new Date() } }],
+        assignments: { none: { status: 'OFFERED', expiresAt: { gt: new Date() } } },
+      },
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+      take: 100,
+    });
+    await Promise.all(bookings.map((booking) => this.dispatchDatabaseBooking(booking.id)));
+  }
 
   /**
    * Finds and ranks eligible drivers for a booking

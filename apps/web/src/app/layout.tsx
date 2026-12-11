@@ -1,15 +1,19 @@
-import 'mapbox-gl/dist/mapbox-gl.css';
 import './globals.css';
 import '../customer-ui/styles.css';
 import type { Metadata } from 'next';
+import { getSiteUrl, serializeJsonLd } from '../lib/site';
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, '');
+const siteUrl = getSiteUrl();
+const siteDescription =
+  'Compare vehicle options and route estimates for local and intercity goods transport across Delhi NCR.';
 
 export const metadata: Metadata = {
   metadataBase: siteUrl ? new URL(siteUrl) : undefined,
-  title: 'PORTEX — Local & Intercity Goods Transport in Delhi NCR',
-  description:
-    'Request local and intercity goods transport across Delhi NCR with route estimates and vehicle options for parcels, stock, and bulky shipments.',
+  title: {
+    default: 'Portex | Local and Intercity Goods Transport in Delhi NCR',
+    template: '%s | Portex',
+  },
+  description: siteDescription,
   applicationName: 'PORTEX Customer',
   keywords: [
     'goods transport Delhi NCR',
@@ -21,16 +25,18 @@ export const metadata: Metadata = {
   alternates: siteUrl ? { canonical: '/' } : undefined,
   openGraph: {
     type: 'website',
-    title: 'PORTEX — Local & Intercity Goods Transport in Delhi NCR',
+    title: 'Portex | Local and Intercity Goods Transport in Delhi NCR',
     description:
       'Choose a vehicle for local and intercity freight, review the route estimate, and submit a shipment request.',
     siteName: 'PORTEX',
+    locale: 'en_IN',
+    images: siteUrl ? [{ url: '/portex-social-card.svg', width: 1200, height: 630, alt: 'Portex local and intercity goods transport' }] : undefined,
   },
   twitter: {
-    card: 'summary',
-    title: 'PORTEX — Local & Intercity Goods Transport in Delhi NCR',
-    description:
-      'Choose a vehicle for local and intercity freight and submit a shipment request.',
+    card: 'summary_large_image',
+    title: 'Portex | Local and Intercity Goods Transport in Delhi NCR',
+    description: siteDescription,
+    images: siteUrl ? ['/portex-social-card.svg'] : undefined,
   },
   robots: {
     index: true,
@@ -40,21 +46,42 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const rootUrl = siteUrl?.toString();
   const structuredData = {
     '@context': 'https://schema.org',
-    '@type': 'SoftwareApplication',
-    name: 'PORTEX Customer',
-    applicationCategory: 'BusinessApplication',
-    operatingSystem: 'Web, Android',
-    description: metadata.description,
+    '@graph': [
+      {
+        '@type': 'Organization',
+        '@id': rootUrl ? `${rootUrl}#organization` : undefined,
+        name: 'Portex',
+        url: rootUrl,
+        logo: rootUrl ? `${rootUrl}icon.svg` : undefined,
+      },
+      {
+        '@type': 'WebSite',
+        '@id': rootUrl ? `${rootUrl}#website` : undefined,
+        name: 'Portex',
+        url: rootUrl,
+        inLanguage: 'en-IN',
+        publisher: rootUrl ? { '@id': `${rootUrl}#organization` } : undefined,
+      },
+      {
+        '@type': 'SoftwareApplication',
+        name: 'Portex',
+        applicationCategory: 'BusinessApplication',
+        operatingSystem: 'Web, Android',
+        description: siteDescription,
+        url: rootUrl,
+      },
+    ],
   };
 
   return (
-    <html lang="en">
+    <html lang="en-IN">
       <body className="min-h-screen bg-[#f4f6fb] text-[#14172a] antialiased">
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }}
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(structuredData) }}
         />
         {children}
       </body>

@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { SocialLogin } from '@capgo/capacitor-social-login';
 import Icon from './components/Icon.jsx';
 import RouteMap from './components/RouteMap.jsx';
 import Modal from './components/Modal.jsx';
@@ -13,24 +12,16 @@ import { getInitialVehicle, getVehicles, serviceCategories } from './data/fleet.
 import { buildBookingSummary, getLocalDateValue } from './lib/booking.js';
 import { detectCurrentLocation, geocodeAddress, searchAddresses } from './lib/geocode.js';
 import { loadSavedAccount, saveAccountDetails } from './lib/account.js';
-import { ALL_VEHICLES, calculateHaversineDistance, calculatePorterFare } from '../lib/pricing';
+import { ALL_VEHICLES, calculatePorterFare } from '../lib/pricing';
 
-const DEFAULT_PICKUP = {
-  name: 'Connaught Place',
-  shortName: 'Connaught Place, New Delhi',
-  address: 'Connaught Place, New Delhi',
-  lat: 28.6304,
-  lng: 77.2177,
-  geocoded: true,
-};
-
-const DEFAULT_DROP = {
-  name: 'Nehru Place',
-  shortName: 'Nehru Place, New Delhi',
-  address: 'Nehru Place, New Delhi',
-  lat: 28.5491,
-  lng: 77.2518,
-  geocoded: true,
+const EMPTY_LOCATION = {
+  name: '',
+  shortName: '',
+  address: '',
+  // Keep the map centered on Delhi NCR until the customer chooses real addresses.
+  lat: 28.6139,
+  lng: 77.209,
+  geocoded: false,
 };
 
 const EMPTY_STOP = {
@@ -474,10 +465,8 @@ function DispatchCard() {
         <Icon name="route" size={19} />
       </div>
       <div className="dispatch-card__content">
-        <strong>Delhi NCR dispatch network</strong>
-        <span>
-          Indicative dispatch <b>~ 8 min</b>
-        </span>
+            <strong>Local and intercity goods transport</strong>
+            <span>Compare vehicle options and route estimates before you submit.</span>
       </div>
       <div className="dispatch-bars" aria-hidden="true">
         <i />
@@ -489,33 +478,13 @@ function DispatchCard() {
   );
 }
 
-function OfferCard({ promoApplied, onTogglePromo }) {
+function GuidePromoCard() {
   return (
-    <section className="offer-card">
-      <div className="offer-card__glow" />
-      <div className="offer-card__content">
-        <span className="offer-card__tag">A LITTLE EXTRA, ON US</span>
-        <p className="offer-card__kicker">YOUR FIRST PORTEX RUN</p>
-        <h2>
-          Move more.
-          <br />
-          <span>Spend less.</span>
-        </h2>
-        <p>Get 20% off your next ride or delivery booking.</p>
-        <div className="offer-card__bottom">
-          <button type="button" className="offer-code" onClick={onTogglePromo} style={{ background: promoApplied ? 'rgba(255,255,255,0.22)' : 'transparent' }}>
-            {promoApplied ? 'PORTEX20 APPLIED ✓' : 'APPLY PORTEX20'}
-          </button>
-          <span className="offer-card__fineprint">New customers · T&amp;C apply</span>
-        </div>
-      </div>
-      <div className="offer-art" aria-hidden="true">
-        <span className="offer-art__ring offer-art__ring--one" />
-        <span className="offer-art__ring offer-art__ring--two" />
-        <span className="offer-art__box">▧</span>
-        <span className="offer-art__spark offer-art__spark--one">✦</span>
-        <span className="offer-art__spark offer-art__spark--two">✧</span>
-      </div>
+    <section className="guide-promo-card surface-card" aria-labelledby="guide-promo-heading">
+      <p className="eyebrow">FREIGHT PLANNING</p>
+      <h2 id="guide-promo-heading">Get the vehicle choice right.</h2>
+      <p>Check load capacity, access, and pickup details before you send a request.</p>
+      <a href="/guides/right-vehicle-delhi-ncr">Read the vehicle guide <span aria-hidden="true">→</span></a>
     </section>
   );
 }
@@ -741,8 +710,8 @@ function ModalContent({
 export default function App() {
   const [activeCategory, setActiveCategory] = useState('ride');
   const [selectedVehicle, setSelectedVehicle] = useState(getInitialVehicle('ride'));
-  const [pickup, setPickup] = useState(DEFAULT_PICKUP);
-  const [drop, setDrop] = useState(DEFAULT_DROP);
+  const [pickup, setPickup] = useState(EMPTY_LOCATION);
+  const [drop, setDrop] = useState(EMPTY_LOCATION);
   const [stop, setStop] = useState(EMPTY_STOP);
   const [stopEnabled, setStopEnabled] = useState(false);
   const [addressErrors, setAddressErrors] = useState({ pickup: '', drop: '', stop: '' });
@@ -753,12 +722,7 @@ export default function App() {
   const [scheduled, setScheduled] = useState(false);
   const [date, setDate] = useState('');
   const [time, setTime] = useState('10:30');
-  const [promoApplied, setPromoApplied] = useState(false);
-  const [routeMetrics, setRouteMetrics] = useState(() => {
-    const distanceKm =
-      calculateHaversineDistance(DEFAULT_PICKUP.lat, DEFAULT_PICKUP.lng, DEFAULT_DROP.lat, DEFAULT_DROP.lng) * 1.38;
-    return { distanceKm, durationMin: Math.max(1, Math.round(distanceKm * 2.8)), isApproximate: true };
-  });
+  const [routeMetrics, setRouteMetrics] = useState({ distanceKm: 0, durationMin: 0, isApproximate: true });
   const [modal, setModal] = useState(null);
   const [toast, setToast] = useState('');
   const [theme, setTheme] = useState('light');
@@ -795,11 +759,11 @@ export default function App() {
       Object.fromEntries(
         vehicles.map((vehicle) => [
           vehicle.type,
-          calculatePorterFare(vehicleByType.get(vehicle.type), routeMetrics.distanceKm, isIntercity, promoApplied)
+          calculatePorterFare(vehicleByType.get(vehicle.type), routeMetrics.distanceKm, isIntercity)
             .finalFare,
         ])
       ),
-    [vehicles, vehicleByType, routeMetrics.distanceKm, isIntercity, promoApplied]
+    [vehicles, vehicleByType, routeMetrics.distanceKm, isIntercity]
   );
   const fareDetails = useMemo(
     () =>
@@ -807,11 +771,10 @@ export default function App() {
         ? calculatePorterFare(
             vehicleByType.get(selectedVehicle.type),
             routeMetrics.distanceKm,
-            isIntercity,
-            promoApplied
+            isIntercity
           )
         : null,
-    [selectedVehicle, vehicleByType, routeMetrics.distanceKm, isIntercity, promoApplied]
+    [selectedVehicle, vehicleByType, routeMetrics.distanceKm, isIntercity]
   );
 
   const syncOrders = useCallback(async (email = orderEmailRef.current, phone = orderPhoneRef.current) => {
@@ -1289,6 +1252,7 @@ export default function App() {
     }
 
     if (isNativeApp || !GOOGLE_CLIENT_ID) return;
+    if (modal !== 'account') return;
 
     const initializeOnce = () => {
       if (!window.google?.accounts?.id) return false;
@@ -1327,7 +1291,7 @@ export default function App() {
     return () => {
       script?.removeEventListener('load', onLoad);
     };
-  }, [isNativeApp]);
+  }, [isNativeApp, modal]);
 
   async function handleGoogleSignIn() {
     setAuthError('');
@@ -1338,6 +1302,7 @@ export default function App() {
     if (Capacitor.isNativePlatform()) {
       setIsGoogleSignInLoading(true);
       try {
+        const { SocialLogin } = await import('@capgo/capacitor-social-login');
         if (!nativeGoogleInitialization.current) {
           nativeGoogleInitialization.current = SocialLogin.initialize({
             google: { webClientId: GOOGLE_CLIENT_ID, mode: 'online' },
@@ -1427,9 +1392,7 @@ export default function App() {
             <button type="button" className="topbar__nav-button" onClick={() => setModal('business')}>
               Business
             </button>
-            <button type="button" className="topbar__nav-button" onClick={() => navigate('blogs')}>
-              Blogs
-            </button>
+            <a href="/guides">Freight guides</a>
           </nav>
           <div className="topbar__actions">
             <button
@@ -1606,7 +1569,7 @@ export default function App() {
               </div>
             </div>
             <div className="booking-bar__note">
-              <Icon name="shield" size={15} /> Final fare shown before you confirm
+              <Icon name="shield" size={15} /> Estimate shown before you submit
             </div>
             <button
               className="button button--primary booking-bar__button"
@@ -1647,10 +1610,10 @@ export default function App() {
         </section>
 
         <div className="lower-grid">
-          <OfferCard promoApplied={promoApplied} onTogglePromo={() => setPromoApplied((prev) => !prev)} />
+          <GuidePromoCard />
           <div className="why-card surface-card">
             <p className="eyebrow">WHY PORTEX</p>
-            <h2>More than just a ride.</h2>
+            <h2>One route, the right vehicle.</h2>
             <div className="why-list">
               <span>
                 <i>
@@ -1688,9 +1651,7 @@ export default function App() {
         <span>© {new Date().getFullYear()} Portex Mobility. Built to move your world.</span>
         <div>
           <a href="#fleet">Explore fleet</a>
-          <button type="button" onClick={() => navigate('blogs')}>
-            Blogs
-          </button>
+          <a href="/guides">Freight guides</a>
           <button type="button" onClick={() => navigate('account')}>
             Account
           </button>

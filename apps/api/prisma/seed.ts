@@ -139,6 +139,7 @@ async function main() {
       isOnline: true,
       currentLat: 12.9716,
       currentLng: 77.5946,
+      lastLocationAt: new Date(),
       approvedAt: new Date(),
     },
   });

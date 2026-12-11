@@ -20,20 +20,27 @@ async function bootstrap() {
   app.use(['/api/v1/auth', '/api/v1/bookings'], upstashWriteRateLimit);
 
   // Keep credentialed cross-origin requests scoped to the shipped app origins.
+  const normalizeOrigin = (value: string) => value.trim().replace(/\/+$/, '');
+  const envOrigins = [
+    ...(process.env.CORS_ORIGINS || '').split(','),
+    process.env.DRIVER_APP_URL || '',
+    process.env.ADMIN_APP_URL || '',
+    process.env.CUSTOMER_APP_URL || '',
+  ]
+    .map(normalizeOrigin)
+    .filter(Boolean);
+
   const allowedOrigins = new Set([
     'http://localhost:3000',
     'http://localhost:3001',
     'http://localhost:3002',
     'https://localhost',
     'capacitor://localhost',
-    ...(process.env.CORS_ORIGINS || '')
-      .split(',')
-      .map((origin) => origin.trim())
-      .filter(Boolean),
+    ...envOrigins,
   ]);
   app.enableCors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+      if (!origin || allowedOrigins.has(normalizeOrigin(origin))) return callback(null, true);
       return callback(new Error(`Origin not allowed by CORS: ${origin}`), false);
     },
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',

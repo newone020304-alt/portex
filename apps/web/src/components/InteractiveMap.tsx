@@ -24,6 +24,7 @@ export interface LocationPoint {
   address: string;
   lat: number;
   lng: number;
+  geocoded?: boolean;
   name?: string;
   shortName?: string;
 }
@@ -275,6 +276,17 @@ export default function InteractiveMap({
     (p: LocationPoint, d: LocationPoint, s: LocationPoint | null, duration = 650) => {
       const map = mapRef.current;
       if (!map) return;
+      const hasPickup = Boolean(p.geocoded);
+      const hasDrop = Boolean(d.geocoded);
+      if (!hasPickup && !hasDrop) {
+        map.easeTo({ center: [77.209, 28.6139], zoom: 10, duration });
+        return;
+      }
+      if (hasPickup !== hasDrop) {
+        const point = hasPickup ? p : d;
+        map.easeTo({ center: [point.lng, point.lat], zoom: 13, duration });
+        return;
+      }
       const bounds = new mapboxgl.LngLatBounds();
       bounds.extend([p.lng, p.lat]);
       bounds.extend([d.lng, d.lat]);
@@ -354,10 +366,13 @@ export default function InteractiveMap({
       // ignore
     }
 
-    const initialCenter: [number, number] = [
-      (pickup.lng + drop.lng) / 2 || 77.209,
-      (pickup.lat + drop.lat) / 2 || 28.6139,
-    ];
+    const initialCenter: [number, number] = pickup.geocoded && drop.geocoded
+      ? [(pickup.lng + drop.lng) / 2, (pickup.lat + drop.lat) / 2]
+      : pickup.geocoded
+        ? [pickup.lng, pickup.lat]
+        : drop.geocoded
+          ? [drop.lng, drop.lat]
+          : [77.209, 28.6139];
 
     const map = new mapboxgl.Map({
       container: mapContainerRef.current,
@@ -398,8 +413,8 @@ export default function InteractiveMap({
       draggable: true,
       anchor: 'bottom',
     })
-      .setLngLat([pickup.lng, pickup.lat])
-      .addTo(map);
+      .setLngLat([pickup.lng, pickup.lat]);
+    if (pickup.geocoded) pickupMarker.addTo(map);
     pickupMarkerRef.current = pickupMarker;
 
     // Create Drop DOM Marker (Draggable, clean vector SVG pin)
@@ -419,8 +434,8 @@ export default function InteractiveMap({
       draggable: true,
       anchor: 'bottom',
     })
-      .setLngLat([drop.lng, drop.lat])
-      .addTo(map);
+      .setLngLat([drop.lng, drop.lat]);
+    if (drop.geocoded) dropMarker.addTo(map);
     dropMarkerRef.current = dropMarker;
 
     pickupMarker.on('dragend', async () => {
@@ -451,14 +466,16 @@ export default function InteractiveMap({
     map.on('load', () => {
       if (!isMountedRef.current || mapRef.current !== map) return;
       const latest = coordsRef.current;
-      updateRouteLine(
-        map,
-        latest.pickup.lat,
-        latest.pickup.lng,
-        latest.drop.lat,
-        latest.drop.lng,
-        latest.stop || null
-      );
+      if (latest.pickup.geocoded && latest.drop.geocoded) {
+        updateRouteLine(
+          map,
+          latest.pickup.lat,
+          latest.pickup.lng,
+          latest.drop.lat,
+          latest.drop.lng,
+          latest.stop?.geocoded ? latest.stop : null
+        );
+      }
       fitRouteBounds(latest.pickup, latest.drop, latest.stop || null, 0);
     });
 
@@ -500,9 +517,13 @@ export default function InteractiveMap({
 
     if (pickupMarkerRef.current) {
       pickupMarkerRef.current.setLngLat([pickup.lng, pickup.lat]);
+      if (pickup.geocoded && !pickupMarkerRef.current.getElement().isConnected) pickupMarkerRef.current.addTo(map);
+      if (!pickup.geocoded && pickupMarkerRef.current.getElement().isConnected) pickupMarkerRef.current.remove();
     }
     if (dropMarkerRef.current) {
       dropMarkerRef.current.setLngLat([drop.lng, drop.lat]);
+      if (drop.geocoded && !dropMarkerRef.current.getElement().isConnected) dropMarkerRef.current.addTo(map);
+      if (!drop.geocoded && dropMarkerRef.current.getElement().isConnected) dropMarkerRef.current.remove();
     }
 
     // Optional Stop marker
@@ -542,10 +563,18 @@ export default function InteractiveMap({
     }
 
     if (map.isStyleLoaded()) {
-      updateRouteLine(map, pickup.lat, pickup.lng, drop.lat, drop.lng, stop);
+      if (pickup.geocoded && drop.geocoded) {
+        updateRouteLine(map, pickup.lat, pickup.lng, drop.lat, drop.lng, stop?.geocoded ? stop : null);
+      } else {
+        routeFetchSeqRef.current += 1;
+        lastGeoJsonRef.current = null;
+        const source = map.getSource('route-line-source') as mapboxgl.GeoJSONSource | undefined;
+        source?.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [] } });
+        onRouteCalculated?.(0, 0, true);
+      }
     }
     fitRouteBounds(pickup, drop, stop, 650);
-  }, [pickup.lat, pickup.lng, drop.lat, drop.lng, stop?.lat, stop?.lng, stop, updateRouteLine, fitRouteBounds]);
+  }, [pickup.lat, pickup.lng, pickup.geocoded, drop.lat, drop.lng, drop.geocoded, stop?.lat, stop?.lng, stop, updateRouteLine, fitRouteBounds, onRouteCalculated]);
 
   // Address Search Autocomplete inside map overlay
   useEffect(() => {

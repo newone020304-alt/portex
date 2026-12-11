@@ -1,15 +1,16 @@
 import type { MetadataRoute } from 'next';
 import { portexBlogs } from '../customer-ui/data/blogs';
+import { getSiteUrl } from '../lib/site';
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, '');
+  const siteUrl = getSiteUrl();
   if (!siteUrl) return [];
 
   return [
-    { url: siteUrl, changeFrequency: 'weekly', priority: 1 },
-    { url: `${siteUrl}/guides`, changeFrequency: 'monthly', priority: 0.7 },
+    { url: siteUrl.toString(), changeFrequency: 'weekly', priority: 1 },
+    { url: new URL('/guides', siteUrl).toString(), changeFrequency: 'monthly', priority: 0.7 },
     ...portexBlogs.map((post) => ({
-      url: `${siteUrl}/guides/${post.id}`,
+      url: new URL(`/guides/${post.id}`, siteUrl).toString(),
       changeFrequency: 'monthly' as const,
       priority: 0.6,
     })),

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title description">
+  <title id="title">Portex local and intercity goods transport</title>
+  <desc id="description">Choose a vehicle for local and intercity freight across Delhi NCR.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f7f6ff"/>
+      <stop offset="1" stop-color="#eef1fa"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#background)"/>
+  <rect x="76" y="67" width="48" height="48" rx="14" fill="#5147d9"/>
+  <path d="M88 98 100 84l12 14M100 84v23" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="142" y="102" fill="#5147d9" font-family="Arial,sans-serif" font-size="30" font-weight="700" letter-spacing="2">PORTEX</text>
+  <text x="80" y="242" fill="#595a64" font-family="Arial,sans-serif" font-size="22" font-weight="700" letter-spacing="4">LOCAL AND INTERCITY GOODS TRANSPORT</text>
+  <text x="80" y="348" fill="#191c20" font-family="Arial,sans-serif" font-size="70" font-weight="700" letter-spacing="-2">The right vehicle</text>
+  <text x="80" y="430" fill="#191c20" font-family="Arial,sans-serif" font-size="70" font-weight="700" letter-spacing="-2">for the load.</text>
+  <text x="82" y="492" fill="#595a64" font-family="Arial,sans-serif" font-size="28">Route estimates and vehicle options across Delhi NCR.</text>
+  <circle cx="88" cy="560" r="7" fill="#5147d9"/>
+  <text x="108" y="568" fill="#5147d9" font-family="Arial,sans-serif" font-size="19" font-weight="700">BIKE TO TRUCK · LOCAL TO INTERCITY</text>
+</svg>

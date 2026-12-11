@@ -6,6 +6,7 @@ import { PrismaClient } from '../../generated/prisma/client';
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
   private readonly hasDatabaseUrl: boolean;
+  private readonly requireDatabase: boolean;
   public isConnected = false;
 
   constructor() {
@@ -17,11 +18,16 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       log: ['warn', 'error'],
     });
     this.hasDatabaseUrl = Boolean(connectionString);
+    this.requireDatabase = process.env.REQUIRE_DATABASE === 'true' ||
+      (process.env.NODE_ENV === 'production' && process.env.REQUIRE_DATABASE !== 'false');
   }
 
   async onModuleInit() {
     if (!this.hasDatabaseUrl) {
       this.isConnected = false;
+      if (this.requireDatabase) {
+        throw new Error('DATABASE_URL is required when REQUIRE_DATABASE is enabled.');
+      }
       this.logger.warn(
         'DATABASE_URL not set. Running with persistent in-memory DataStore.',
       );
@@ -30,11 +36,24 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     try {
       await this.$connect();
+      await this.$queryRaw`SELECT 1`;
+      const [schema] = await this.$queryRaw<Array<{
+        bookingTableExists: boolean;
+        assignmentTableExists: boolean;
+        driverTableExists: boolean;
+      }>>`SELECT
+        to_regclass('public."Booking"') IS NOT NULL AS "bookingTableExists",
+        to_regclass('public."Assignment"') IS NOT NULL AS "assignmentTableExists",
+        to_regclass('public."DriverProfile"') IS NOT NULL AS "driverTableExists"`;
+      if (!schema?.bookingTableExists || !schema.assignmentTableExists || !schema.driverTableExists) {
+        throw new Error('Portex booking schema is not deployed.');
+      }
       this.isConnected = true;
-      this.logger.log('Successfully connected to PostgreSQL via Prisma');
+      this.logger.log('PostgreSQL connection and Portex booking schema verified via Prisma.');
     } catch {
       this.isConnected = false;
-      if (process.env.REQUIRE_DATABASE === 'true') {
+      await this.$disconnect().catch(() => undefined);
+      if (this.requireDatabase) {
         throw new Error('Prisma Postgres connection failed during API startup.');
       }
       this.logger.warn(

@@ -1,6 +1,8 @@
 import { Injectable, UnauthorizedException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { v4 as uuidv4 } from 'uuid';
 import { DataStore, UserRole } from '../../database/data-store';
+import { PrismaService } from '../../database/prisma.service';
+import { createHmac } from 'crypto';
 
 export interface RequestOtpDto {
   phone: string;
@@ -19,6 +21,61 @@ export class AuthService {
   private store = DataStore.getInstance();
   private pendingOtps: Map<string, { otp: string; expiresAt: Date; role: UserRole }> =
     new Map();
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  private signDriverToken(claims: Record<string, string>) {
+    const secret = process.env.JWT_SECRET;
+    if (!secret || secret.length < 32) throw new ServiceUnavailableException('Driver authentication is not configured.');
+    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const head = encode({ alg: 'HS256', typ: 'JWT' });
+    const body = encode({ ...claims, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7 });
+    const input = `${head}.${body}`;
+    return `${input}.${createHmac('sha256', secret).update(input).digest('base64url')}`;
+  }
+
+  createDriverAccessToken(userId: string, driverId: string) {
+    return this.signDriverToken({ sub: userId, role: 'DRIVER', driverId });
+  }
+
+  async verifyGoogleIdToken(idToken: string) {
+    if (!idToken) throw new UnauthorizedException('Missing Google ID token');
+    try {
+      const url = new URL('https://oauth2.googleapis.com/tokeninfo');
+      url.searchParams.set('id_token', idToken);
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('Token rejected');
+      const claims: any = await response.json();
+      if (!claims.sub || !claims.email || claims.aud !== process.env.GOOGLE_CLIENT_ID || ![true, 'true'].includes(claims.email_verified)) throw new Error('Invalid audience or unverified email');
+      return claims;
+    } catch {
+      throw new UnauthorizedException('Google ID token is invalid for the configured client.');
+    }
+  }
+
+  async googleDriverLogin(idToken: string) {
+    if (!this.prisma.isConnected) throw new ServiceUnavailableException('Driver sign-in requires the configured database.');
+    const claims = await this.verifyGoogleIdToken(idToken);
+    const user = await this.prisma.user.findUnique({ where: { email: String(claims.email).toLowerCase() }, include: { driverProfile: { include: { user: true, vehicles: true, partner: true } } } });
+    if (!user?.driverProfile) return { registrationRequired: true, identity: { email: String(claims.email).toLowerCase(), name: claims.name || claims.given_name || '', picture: claims.picture || '' } };
+    const profile = user.driverProfile;
+    const vehicle = profile.vehicles[0];
+    const completedTrips = await this.prisma.assignment.count({ where: { driverId: profile.id, status: 'COMPLETED' } });
+    return {
+      registrationRequired: false,
+      accessToken: this.signDriverToken({ sub: user.id, role: 'DRIVER', driverId: profile.id }),
+      driver: {
+        id: profile.id, userId: user.id, name: user.name || '', phone: user.phone || '', email: user.email || '',
+        isOnline: profile.isOnline, currentLat: profile.currentLat ? Number(profile.currentLat) : undefined,
+        currentLng: profile.currentLng ? Number(profile.currentLng) : undefined,
+        lastLocationAt: profile.lastLocationAt?.toISOString(),
+        drivingLicenseNumber: profile.licenseRef || undefined,
+        status: profile.status,
+        rating: 5, totalTrips: completedTrips, partner: { id: profile.partner.id, name: profile.partner.displayName },
+        vehicle: vehicle ? { id: vehicle.id, registrationNumber: vehicle.registrationNumber, model: vehicle.registrationNumber, type: vehicle.type, capacityKg: vehicle.capacityKg, status: vehicle.status } : undefined,
+      },
+    };
+  }
 
   requestOtp(dto: RequestOtpDto) {
     if (process.env.NODE_ENV === 'production') {
@@ -92,53 +149,27 @@ export class AuthService {
   }
 
   async googleLogin(idToken: string) {
-    if (!idToken) {
-      throw new UnauthorizedException('Missing Google ID token');
+    if (!this.prisma.isConnected) {
+      throw new ServiceUnavailableException('Customer sign-in requires the configured PostgreSQL database.');
     }
-
-    let payload: any = null;
-    try {
-      const tokenInfoUrl = new URL('https://oauth2.googleapis.com/tokeninfo');
-      tokenInfoUrl.searchParams.set('id_token', idToken);
-      const res = await fetch(tokenInfoUrl);
-      if (!res.ok) {
-        throw new Error('Invalid token response from Google');
-      }
-      payload = await res.json();
-    } catch (err) {
-      this.logger.warn(`Failed to verify Google token with tokeninfo: ${err}`);
-      throw new UnauthorizedException('Google ID token verification failed');
-    }
-
-    const expectedAudience =
-      process.env.GOOGLE_CLIENT_ID ||
-      '869561671973-olrjtak4r3ree7en5atk0ame0nhvotm0.apps.googleusercontent.com';
-    if (
-      !payload?.email ||
-      !payload?.sub ||
-      payload.aud !== expectedAudience ||
-      ![true, 'true'].includes(payload.email_verified)
-    ) {
-      throw new UnauthorizedException('Google token is invalid for this app or the email is not verified');
-    }
-
-    const email = payload.email.toLowerCase();
+    const payload = await this.verifyGoogleIdToken(idToken);
+    const email = String(payload.email).toLowerCase();
     const name = payload.name || payload.given_name || 'Google User';
     const picture = payload.picture || null;
     const googleId = payload.sub;
-
-    let user = this.store.users.find((u) => u.email === email);
-    if (!user) {
-      user = {
-        id: uuidv4(),
-        phone: payload.phone_number || '',
-        name,
-        email,
-        role: UserRole.CUSTOMER,
-        isActive: true,
-        createdAt: new Date(),
-      };
-      this.store.users.push(user);
+    let user = await this.prisma.user.findUnique({ where: { email } });
+    if (user && !user.isActive) throw new UnauthorizedException('This Portex account is disabled.');
+    if (user) {
+      user = await this.prisma.user.update({ where: { id: user.id }, data: { name: name || user.name } });
+    } else {
+      user = await this.prisma.user.create({
+        data: {
+          phone: `google:${googleId}`,
+          name,
+          email,
+          role: UserRole.CUSTOMER,
+        },
+      });
     }
 
     const accessToken = `ptx_acc_${Buffer.from(

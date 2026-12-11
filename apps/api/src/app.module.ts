@@ -17,6 +17,8 @@ import { AdminController } from './modules/admin/admin.controller';
 import { PaymentsService } from './modules/payments/payments.service';
 import { PaymentsController } from './modules/payments/payments.controller';
 import { HealthController } from './modules/health/health.controller';
+import { DriverJwtGuard } from './modules/drivers/driver-jwt.guard';
+import { AdminKeyGuard } from './modules/admin/admin-key.guard';
 
 @Module({
   imports: [],
@@ -41,6 +43,8 @@ import { HealthController } from './modules/health/health.controller';
     AuthService,
     AdminService,
     PaymentsService,
+    DriverJwtGuard,
+    AdminKeyGuard,
   ],
 })
 export class AppModule {}

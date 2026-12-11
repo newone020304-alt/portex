@@ -8,6 +8,7 @@ const redisConfigured = Boolean(redisUrl && redisToken);
 let redisClient: Redis | undefined;
 let apiLimiter: Ratelimit | undefined;
 const lastHeartbeatWrite = new Map<string, number>();
+const lastGeoWrite = new Map<string, number>();
 let lastHealthCheck: { at: number; healthy: boolean } | undefined;
 let pendingHealthCheck: Promise<boolean> | undefined;
 
@@ -49,6 +50,7 @@ export async function setDriverOffline(driverId: string) {
     redis.zrem('portex:drivers:geo', driverId),
   ]);
   lastHeartbeatWrite.delete(driverId);
+  lastGeoWrite.delete(driverId);
   return true;
 }
 
@@ -61,16 +63,19 @@ export async function updateDriverLocation(
   if (!redis) return false;
 
   const pipeline = redis.pipeline();
-  pipeline.geoadd('portex:drivers:geo', {
-    member: driverId,
-    longitude,
-    latitude,
-  });
   const now = Date.now();
+  let queuedCommand = false;
+  if (now - (lastGeoWrite.get(driverId) ?? 0) >= 60_000) {
+    pipeline.geoadd('portex:drivers:geo', { member: driverId, longitude, latitude });
+    lastGeoWrite.set(driverId, now);
+    queuedCommand = true;
+  }
   if (now - (lastHeartbeatWrite.get(driverId) ?? 0) >= 120_000) {
     pipeline.set(`portex:driver:heartbeat:${driverId}`, now, { ex: 180 });
     lastHeartbeatWrite.set(driverId, now);
+    queuedCommand = true;
   }
+  if (!queuedCommand) return true;
   await pipeline.exec();
   return true;
 }

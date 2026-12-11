@@ -6,6 +6,10 @@ import { DispatchService } from '../src/modules/dispatch/dispatch.service';
 import { BookingsService } from '../src/modules/bookings/bookings.service';
 import { SettlementsService } from '../src/modules/settlements/settlements.service';
 import { TrackingGateway } from '../src/modules/tracking/tracking.gateway';
+import { AdminService } from '../src/modules/admin/admin.service';
+import { AdminKeyGuard } from '../src/modules/admin/admin-key.guard';
+import { DriversService } from '../src/modules/drivers/drivers.service';
+import { AuthService } from '../src/modules/auth/auth.service';
 
 async function runTestSuite() {
   console.log('🧪 Starting PORTEX Delhi NCR Core Domain Test Suite...\n');
@@ -120,6 +124,132 @@ async function runTestSuite() {
   const completedBooking = booking as any;
   assert(completedBooking.invoice, 'GST Invoice created');
   console.log(`  ✔ Trip completed. GST Invoice: #${completedBooking.invoice.invoiceNumber}`);
+
+  // -------------------------------------------------------------
+  // Test 4: Admin Approval, Vehicle Activation & Recent GPS Guard
+  // -------------------------------------------------------------
+  console.log('\n▶ Test 4: Verifying Admin DB-Backed Approval & Driver Availability Guards');
+  const pendingDriverId = 'pending-drv-1';
+  const pendingPartnerId = 'pending-partner-1';
+  let driverUpdateArgs: any = null;
+  let vehicleUpdateArgs: any = null;
+  let partnerUpdateArgs: any = null;
+  let dispatchQueryArgs: any = null;
+
+  const mockPrisma: any = {
+    isConnected: true,
+    $transaction: async (fn: (tx: any) => Promise<any>) => fn(mockPrisma),
+    driverProfile: {
+      findUnique: async (args: any) => {
+        if (args?.where?.id === pendingDriverId) {
+          return {
+            id: pendingDriverId,
+            userId: 'usr-1',
+            partnerId: pendingPartnerId,
+            status: 'PENDING',
+            isOnline: false,
+            user: { name: 'Test Driver', phone: '+919999999999', email: 'test@portex.in' },
+            partner: { id: pendingPartnerId, displayName: 'Test Fleet', status: 'PENDING' },
+            vehicles: [{ id: 'veh-1', currentDriverId: pendingDriverId, registrationNumber: 'DL01AB0001', type: 'TATA_ACE', status: 'PENDING' }],
+          };
+        }
+        return null;
+      },
+      update: async (args: any) => {
+        driverUpdateArgs = args;
+        return {
+          id: args.where.id,
+          status: args.data.status,
+          isOnline: args.data.isOnline ?? false,
+          user: { name: 'Test Driver' },
+        };
+      },
+      findMany: async (args: any) => {
+        dispatchQueryArgs = args;
+        return [];
+      },
+    },
+    fleetPartner: {
+      update: async (args: any) => {
+        partnerUpdateArgs = args;
+        return { id: args.where.id, status: args.data.status };
+      },
+    },
+    vehicle: {
+      updateMany: async (args: any) => {
+        vehicleUpdateArgs = args;
+        return { count: 1 };
+      },
+      findMany: async () => [{ id: 'veh-1', status: 'ACTIVE' }],
+    },
+    booking: {
+      findUnique: async () => ({
+        id: 'bk-db-1',
+        bookingNumber: 'PTX-DB-1',
+        status: 'SEARCHING_DRIVER',
+        vehicleType: VehicleType.TATA_ACE,
+        pickupLat: 28.63,
+        pickupLng: 77.21,
+        scheduledFor: null,
+      }),
+    },
+    assignment: {
+      findFirst: async () => null,
+      findMany: async () => [],
+    },
+  };
+
+  const adminService = new AdminService(dispatchService, settlementsService, mockPrisma, trackingGateway);
+  const approvedRes = await adminService.reviewDriver(pendingDriverId, 'APPROVE');
+  assert.strictEqual(approvedRes.success, true);
+  assert.strictEqual(driverUpdateArgs.data.status, 'APPROVED');
+  assert.strictEqual(partnerUpdateArgs.data.status, 'APPROVED');
+  assert.strictEqual(vehicleUpdateArgs.data.status, 'ACTIVE');
+  console.log('  ✔ Admin approval activates driver, fleet partner, and linked vehicle in DB transaction');
+
+  const authService = new AuthService(mockPrisma);
+  const driversService = new DriversService(
+    dispatchService,
+    bookingsService,
+    trackingGateway,
+    settlementsService,
+    mockPrisma,
+    authService,
+  );
+
+  let rejectedGoingOnline = false;
+  try {
+    await driversService.setAvailability(pendingDriverId, true, 28.63, 77.21);
+  } catch (err: any) {
+    rejectedGoingOnline = err?.status === 403;
+  }
+  assert.strictEqual(rejectedGoingOnline, true, 'Pending driver must be blocked from going online');
+  console.log('  ✔ Pending driver is blocked from going online');
+
+  const dbDispatchService = new DispatchService(trackingGateway, locationsService, mockPrisma);
+  await dbDispatchService.dispatchDatabaseBooking('bk-db-1');
+  assert.strictEqual(dispatchQueryArgs?.where?.status, 'APPROVED');
+  assert.strictEqual(dispatchQueryArgs?.where?.isOnline, true);
+  assert(dispatchQueryArgs?.where?.lastLocationAt?.gte instanceof Date, 'Dispatch checks recent GPS location');
+  assert.strictEqual(dispatchQueryArgs?.where?.vehicles?.some?.status, 'ACTIVE');
+  console.log('  ✔ Dispatch query requires APPROVED status, online flag, ACTIVE matching vehicle, and recent GPS');
+
+  const guard = new AdminKeyGuard();
+  const prevAdminKey = process.env.ADMIN_API_KEY;
+  process.env.ADMIN_API_KEY = 'secret-ops-key';
+  const makeCtx = (headers: Record<string, string>) =>
+    ({ switchToHttp: () => ({ getRequest: () => ({ headers }) }) }) as any;
+  assert.strictEqual(guard.canActivate(makeCtx({ 'x-admin-key': 'secret-ops-key' })), true);
+  let unauthorizedThrown = false;
+  try {
+    guard.canActivate(makeCtx({ 'x-admin-key': 'wrong' }));
+  } catch {
+    unauthorizedThrown = true;
+  }
+  assert.strictEqual(unauthorizedThrown, true);
+  if (prevAdminKey === undefined) delete process.env.ADMIN_API_KEY;
+  else process.env.ADMIN_API_KEY = prevAdminKey;
+  console.log('  ✔ AdminKeyGuard verifies operator key when configured');
 
   console.log('\n======================================================');
   console.log('🎉 ALL DELHI NCR PLATFORM TESTS PASSED WITH 100% SUCCESS!');

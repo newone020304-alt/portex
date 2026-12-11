@@ -22,6 +22,7 @@ export default function RouteMap({
   theme = 'light',
   onDetectError,
 }) {
+  const hasRoute = Boolean(pickup.geocoded && drop.geocoded);
   return (
     <section className="map-card surface-card" aria-label="Interactive shipment route">
       <div className="map-card__topline">
@@ -79,13 +80,13 @@ export default function RouteMap({
           <span className="map-footer__line" />
           <div>
             <strong>
-              {distanceKm.toFixed(1)} km · {durationMin} min{isApproximate ? ' approx.' : ''}
+              {hasRoute ? `${distanceKm.toFixed(1)} km · ${durationMin} min${isApproximate ? ' approx.' : ''}` : 'Choose pickup and delivery'}
             </strong>
-            <span>{isApproximate ? 'Approximate route estimate' : 'Turn-by-turn road route'}</span>
+            <span>{hasRoute ? (isApproximate ? 'Approximate route estimate' : 'Turn-by-turn road route') : 'The route preview appears after both addresses are set.'}</span>
           </div>
         </div>
         <div className="map-footer__badge">
-          <Icon name="location" size={14} /> {isApproximate ? 'Estimate' : 'GPS ready'}
+          <Icon name="location" size={14} /> {hasRoute ? (isApproximate ? 'Estimate' : 'Route ready') : 'No route yet'}
         </div>
       </div>
     </section>

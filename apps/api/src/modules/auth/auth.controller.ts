@@ -20,6 +20,11 @@ export class AuthController {
     return this.authService.googleLogin(idToken);
   }
 
+  @Post('google/driver')
+  googleDriverLogin(@Body('idToken') idToken: string) {
+    return this.authService.googleDriverLogin(idToken);
+  }
+
   @Get('me')
   getMe(@Query('userId') userId: string) {
     return this.authService.getMe(userId);

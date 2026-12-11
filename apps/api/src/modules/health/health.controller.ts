@@ -12,7 +12,25 @@ export class HealthController {
   @Get()
   async getHealth() {
     const mem = process.memoryUsage();
-    const redisConnected = await pingRedis().catch(() => false);
+    let redisTimeout: NodeJS.Timeout | undefined;
+    const redisConnected = await Promise.race([
+      pingRedis().catch(() => false),
+      new Promise<boolean>((resolve) => {
+        redisTimeout = setTimeout(() => resolve(false), 2_000);
+      }),
+    ]);
+    if (redisTimeout) clearTimeout(redisTimeout);
+    const metrics = this.prisma.isConnected
+      ? await Promise.all([
+          this.prisma.booking.count({ where: { status: { in: ['SEARCHING_DRIVER', 'ASSIGNED', 'DRIVER_ARRIVING', 'PICKED_UP', 'IN_TRANSIT'] } } }),
+          this.prisma.driverProfile.count(),
+          this.prisma.driverProfile.count({ where: { isOnline: true } }),
+        ]).then(([activeBookings, registeredDrivers, onlineDrivers]) => ({ activeBookings, registeredDrivers, onlineDrivers }))
+      : {
+          activeBookings: Array.from(this.store.bookings.values()).length,
+          registeredDrivers: this.store.driverProfiles.length,
+          onlineDrivers: this.store.driverProfiles.filter((driver) => driver.isOnline).length,
+        };
     return {
       status: 'ok',
       service: 'PORTEX API Modular Monolith',
@@ -22,16 +40,14 @@ export class HealthController {
       database: {
         prismaConnected: this.prisma.isConnected,
         mode: this.prisma.isConnected ? 'POSTGRESQL_CONNECTED' : 'IN_MEMORY_FALLBACK',
-        applicationDataMode: 'IN_MEMORY',
+        applicationDataMode: this.prisma.isConnected ? 'POSTGRESQL' : 'IN_MEMORY',
       },
       redis: {
         connected: redisConnected,
         mode: redisConnected ? 'UPSTASH' : 'UNAVAILABLE',
       },
       metrics: {
-        activeBookings: Array.from(this.store.bookings.values()).length,
-        registeredDrivers: this.store.driverProfiles.length,
-        onlineDrivers: this.store.driverProfiles.filter((d) => d.isOnline).length,
+        ...metrics,
       },
       system: {
         heapUsedMB: Math.round(mem.heapUsed / 1024 / 1024),
